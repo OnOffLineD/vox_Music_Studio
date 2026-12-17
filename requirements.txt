@@ -1,0 +1,9 @@
+# AI_Music_Studio의 engine 환경과 같은 버전
+fastapi==0.128.0
+starlette==0.50.0
+uvicorn==0.40.0
+pydantic==2.12.5
+python-multipart==0.0.22
+numpy==2.3.5
+scipy==1.17.0
+soundfile==0.13.1
