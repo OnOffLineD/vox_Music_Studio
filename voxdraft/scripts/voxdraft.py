@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """voxdraft: 반주 + 가사 -> VOX Factory용 .ufdata 초안과 미리듣기
   voxdraft.py analyze 반주.wav
+  voxdraft.py place 반주.wav --lyrics 가사.txt [--fresh]   위치가 없는 묶음을 곡 구간에 맞춰 채운 가사
   voxdraft.py draft 반주.wav --lyrics 가사.txt --variants 3
   voxdraft.py pick 곡 B            (또는 줄마다 A,B,A,C)
   voxdraft.py revise 곡 --line 3 --melody higher
@@ -19,8 +20,10 @@ import midi
 import preview as V
 import score
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 TPQ = M.TPQ
+MIN_NOTE = .2       # 초. 한 음절의 가장 짧은 길이. 이보다 짧으면 자음만 들리고 다음 글자로 넘어간다
+BREATH = .22        # 초. 바로 이어지는 줄 사이에 남기는 숨
 
 
 # ---------- 공통 ----------
@@ -111,21 +114,26 @@ def _range(r):
 def _key(ps, bpm, per, shift):
     """같은 파일과 설정이면 다시 분석하지 않는다. 폴더를 옮겨도 같은 값"""
     q = [[os.path.basename(p), os.path.getsize(p), int(os.path.getmtime(p))] for p in ps]
-    return hashlib.sha1(json.dumps(["5", q, float(bpm) if bpm else None, int(per), int(shift)]).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps(["6", q, float(bpm) if bpm else None, int(per), int(shift)]).encode()).hexdigest()[:12]
 
 
-def fit_backing(d, path):
-    """악보대로 만든 반주를 초안의 마디에 맞춘 새 분석. d는 바꾸지 않는다. 반환: 분석, 화음 일치율"""
+def fit_backing(d, path, abc=None):
+    """악보대로 만든 반주를 초안의 마디에 맞춘 새 분석. d는 바꾸지 않는다. abc: 반주를 만든 악보 글. 반환: 분석, 화음 일치율"""
     x = A.load_mix(_paths(path))
-    grid, same, rng = A.follow(x, d["bpm"], d["per"], d["bars"], d["harmony"])
+    grid, same, rng = A.follow(x, d["bpm"], d["per"], d["bars"], d["harmony"], _beats(score.read(abc)["ins"]) if abc else ())
+    grid, steady = _steady(grid, d["bpm"])
     n = dict(d, key=_key(_paths(path), d["bpm"], d["per"], 0), wav=f"{d['stem']}_{d['bpm']}bpm.wav", grid=[round(float(v), 4) for v in grid], bpm_range=rng,
-             conf=1, alt_shift=0, alt_bpm=[])
+             conf=1, alt_shift=0, alt_bpm=[], steady=steady)
     mono, level = np.abs(x).mean(1), []
     for i in range(d["bars"]):
         a, b = (int(max(0, grid[j * d["per"]]) * A.SR) for j in (i, i + 1))
         level.append(round(float(20 * np.log10(np.sqrt((mono[a:b] ** 2).mean()) + 1e-5)), 1) if b > a and a < len(mono) else -100.)
     n["level"] = level
     return n, same
+
+
+def _beats(notes):
+    return [(a / TPQ, b / TPQ, k) for a, b, k in notes]
 
 
 def analysis(backing, bpm=None, beats_per_bar=4, downbeat_shift=0, out_dir=None, name=None):
@@ -143,23 +151,70 @@ def analysis(backing, bpm=None, beats_per_bar=4, downbeat_shift=0, out_dir=None,
             return d, fa
     x = A.load_mix(ps)
     R, C, B, t = A.analyze(x, bpm, int(beats_per_bar), int(downbeat_shift))
+    R["grid"], steady = _steady(R["grid"], R["bpm"])
     os.makedirs(out, exist_ok=True)
     wav = f"{st}_{R['bpm']}bpm.wav"
-    straighten(dict(R, wav=wav), x=x)
+    straighten(dict(R, wav=wav, steady=steady), x=x)
     d = dict(key=key, wav=wav, bpm=R["bpm"], bpm_range=R["bpm_range"], alt_bpm=R["alt_bpm"], per=R["per"], bars=R["bars"],
              conf=R["downbeat_conf"], alt_shift=(R["alt_shift"] + int(downbeat_shift)) % R["per"],
              grid=[round(float(v), 4) for v in R["grid"]], harmony=R["harmony"], level=[round(float(v), 1) for v in R["level"]],
-             sections=A.sections(R, C, t), stem=st)
+             sections=A.sections(R, C, t), stem=st, steady=steady)
     _keep(fa, d)
     return d, fa
 
 
+def _steady(grid, bpm):
+    """박이 정수 BPM의 곧은 줄에 놓이면(기계로 만든 곡) 곧은 격자로 바꾼다. 반환: 격자, 곧은지"""
+    g = np.asarray(grid, float)
+    i, p = np.arange(len(g)), 60 / bpm
+    r = g - i * p
+    r -= np.median(r)
+    if np.sqrt((r ** 2).mean()) < .02 and np.percentile(np.abs(r), 95) < .035:
+        return np.median(g - i * p) + i * p, True
+    return g, False
+
+
 def straighten(d, paths=None, x=None):
-    """박자를 일정하게 편 반주를 d['wav']에 쓴다"""
+    """박자를 일정하게 편 반주를 d['wav']에 쓴다. 빠르기가 처음부터 일정한 곡은 늘이거나 줄이지 않고
+    1마디 첫 박이 0초가 되도록 앞만 비우거나 자른다(원래 소리 그대로, 끝도 자르지 않음)"""
     x = A.load_mix(_paths(paths)) if x is None else x
-    y = A.warp(x, np.asarray(d["grid"], float), d["bpm"], d["bars"] * d["per"])
+    g = np.asarray(d["grid"], float)
+    if d.get("steady"):
+        a = int(round(g[0] * A.SR))                              # 1마디 첫 박의 원곡 위치. 음수면 앞에 빈 소리를 넣는다
+        src = x[max(0, a):]
+        y = np.zeros((max(int(d["bars"] * d["per"] * 60 / d["bpm"] * A.SR), len(src) + max(0, -a)), 2), np.float32)
+        y[max(0, -a):max(0, -a) + len(src)] = src
+    else:
+        y = A.warp(x, g, d["bpm"], d["bars"] * d["per"])
     pk = float(np.abs(y).max())
-    wavfile.write(d["wav"], A.SR, (y * min(1, .95 / (pk + 1e-9)) * 32767).astype(np.int16))
+    tmp = d["wav"] + ".tmp"
+    wavfile.write(tmp, A.SR, (y * min(1, .95 / (pk + 1e-9)) * 32767).astype(np.int16))
+    for i in range(15):                                           # Windows: 재생 중이면 잠깐 기다린다
+        try:
+            return os.replace(tmp, d["wav"])
+        except PermissionError:
+            time.sleep(.2)
+    os.remove(tmp)
+    raise A.UserError(f"반주 파일을 바꿀 수 없습니다. 재생을 멈추고 다시 해 주세요: {os.path.basename(d['wav'])}")
+
+
+def orig_at(d):
+    """원래 반주 파일의 0초가 놓이는 마디와 박. 빠르기가 일정할 때만(아니면 원래 파일로는 어긋남).
+    박자를 편 반주가 없는 Flash 노래는 조금 흔들려도 가장 가까운 자리와 어긋나는 정도(drift, 초)를 알려 준다"""
+    g, more = d.get("grid"), {}
+    if not g or d.get("steady") is None or (not d["steady"] and d.get("wav")):
+        return None
+    if not d["steady"]:
+        i = np.arange(len(g)) * 60 / d["bpm"]
+        a = float(np.median(np.asarray(g) - i))
+        more["drift"] = round(float(np.percentile(np.abs(g - i - a), 95)), 2)
+        if more["drift"] > .25:
+            return None
+        g = a + i
+    i = float(np.interp(0, g, np.arange(len(g)))) if g[0] <= 0 else -g[0] * d["bpm"] / 60
+    if i < 0:                                                    # 원래 파일이 1마디보다 앞에서 시작: 앞을 잘랐다
+        return dict(bar=1, beat=1, cut=round(-i * 60 / d["bpm"], 2), **more)
+    return dict(bar=int(i // d["per"]) + 1, beat=round(i % d["per"] + 1, 2), sec=round(i * 60 / d["bpm"], 2), **more)
 
 
 def bar_sec(d, bar, beat=0):
@@ -202,14 +257,35 @@ def _chord_at(d, bar, div):
     return f
 
 
-def _span(d, ln, n):
-    """이 줄이 차지할 마디 수"""
-    gap, cap = ln.get("gap") or 99, d["per"] * 2
-    return ln.get("span") or min(gap, 1 if n <= cap - 3 and gap == 1 else 2 if n <= 2 * cap - 3 else 4)
+def _slots(d, div, sec):
+    """sec 초를 칸(한 박을 div로 나눔) 수로 올림"""
+    return max(1, int(np.ceil(sec * d["bpm"] / 60 * div - 1e-6)))
+
+
+def _need(d, syl, auto=False):
+    """음절들이 들릴 만한 길이(MIN_NOTE 이상)로 들어가는 가장 짧은 마디 수: 1, 2, 4, 8.
+    auto면 마디가 짧은(빠른) 곡에서 한 줄을 2마디 이상으로 잡는다"""
+    per = d["per"]
+    mb = max(.5, _slots(d, 4, MIN_NOTE) / 4)                      # 한 음절의 가장 짧은 박
+    beats = sum(mb * (1 + 2 * int(s[3])) for s in syl) + 1       # 마지막 음을 조금 끌고 숨 쉬는 자리
+    least = 2 if auto and per * 60 / d["bpm"] < 2.6 else 1
+    return next((s for s in (1, 2, 4, 8) if s >= least and beats <= s * per), 8)
+
+
+def _span(d, ln, syl):
+    """이 줄이 차지하려는 마디 수: [9/4]처럼 적었으면 그 값"""
+    return ln.get("span") or _need(d, syl)
+
+
+def _room(d, ln):
+    """줄이 시작하는 마디의 첫 박부터 다음 줄(없으면 곡 끝)까지의 박 수"""
+    e = ln.get("nxt")
+    return (d["bars"] * d["per"] if e is None else e) - (ln["bar"] - 1) * d["per"]
 
 
 def build_line(d, ln, S, prev, close):
-    """한 줄을 만든다. ln 을 고쳐 쓰고 주의할 점을 돌려준다."""
+    """한 줄을 만든다. ln 을 고쳐 쓰고 주의할 점을 돌려준다.
+    줄은 다음 줄이 시작하기 전까지 쓸 수 있고, 한 음절은 MIN_NOTE 초보다 짧게 만들지 않는다."""
     per = d["per"]
     if ln.get("raw"):                                             # 불러온 줄: 글자를 그대로 쓴다
         cs = [n[3] for n in ln["notes"]]
@@ -220,26 +296,52 @@ def build_line(d, ln, S, prev, close):
     ln["notes"], ln["n"] = [], n
     if not n:
         return warn
-    span = _span(d, ln, n)
     rv, mv = ln.get("rv", 0), ln.get("mv", 0)
     st = M.STYLES[ln.get("style", "A")]
     pat = "".join("1" if a else "0" for _, a, _, _ in syl)
+    # 해 볼 순서: 알맞은 길이 -> 다음 줄 직전까지 -> 앞 줄이 일찍 끝났으면 1~2박 앞당겨 시작 -> 마지막으로 16분음표 허용
+    home = ln.get("at") or [ln["bar"], ln["beat"]]                # 앞당기기 전 자리. 다시 만들 때도 여기서부터
+    a0 = (home[0] - 1) * per + home[1]                            # 곡 첫 박부터 센 시작 박
+    stop = (ln["bar"] - 1) * per + _room(d, ln)
+    i = S["lines"].index(ln)
+    free = (max((q[1] for q in S["lines"][i - 1]["notes"]), default=0) / TPQ + BREATH * d["bpm"] / 60) if i else 0
+    tries = []
+    for k in (0, 1, 2):
+        a = a0 - k
+        if a < free or a < 0:
+            break
+        b, bt = a // per + 1, a % per
+        lim = stop - (b - 1) * per
+        want = (per * ln["span"] if ln.get("span") else bt + _need(d, syl) * per) if not k else lim
+        tries += [(b, bt, lim, e, div, _slots(d, div, MIN_NOTE)) for e in dict.fromkeys([min(lim, want), lim]) for div in (2, 4)]
+    tries.append((home[0], home[1], stop - (home[0] - 1) * per, stop - (home[0] - 1) * per, 4, 1))
     rh = None
-    for div in (2, 4):
-        rh = M.rhythm(syl, per, div, span, ln["beat"] * div, M.rng_for(S["seed"], "r", pat, span, rv), .9 if rv else .12, st["beat"])
+    for b, bt, lim, e, div, short in tries:
+        if e <= bt:
+            continue
+        br = _slots(d, div, BREATH) if lim - e < .5 and ln.get("nxt") is not None else 0
+        rh = M.rhythm(syl, per, div, e * div, bt * div, M.rng_for(S["seed"], "r", pat, e - bt, rv), .9 if rv else .12, st["beat"], short, br)
         if rh:
             break
     if not rh:
-        return warn + [f"{n}음절이 {span}마디에 안 들어감. 줄을 나누거나 다음 줄을 뒤로 미루세요"]
-    ln["used"] = span
+        return warn + [f"{n}음절이 다음 줄 전까지 안 들어감. 줄을 나누거나 다음 줄을 뒤로 미루세요"]
+    if (b - 1) * per + bt < a0:
+        warn.append(f"가사가 많아 {a0 - (b - 1) * per - bt}박 앞당겨 {b}마디{f' {bt + 1}박' if bt else ''}에서 시작합니다")
+        ln["at"] = list(home)
+    else:
+        ln.pop("at", None)
+    ln["bar"], ln["beat"] = b, bt
+    if any(q - p < _slots(d, div, MIN_NOTE) for p, q in rh):
+        warn.append("가사가 많아 아주 짧은 음이 들어갔습니다. 발음이 묻힐 수 있으니 줄을 나누거나 다음 줄을 뒤로 미루세요")
+    u = TPQ // div
+    ln["used"] = (rh[-1][1] * u - 1) // (per * TPQ) + 1
     lo, hi = S["lo"], S["hi"]
     i = S["lines"].index(ln)
-    lev = d["level"][ln["bar"] - 1:ln["bar"] - 1 + span]
+    lev = d["level"][ln["bar"] - 1:ln["bar"] - 1 + ln["used"]]
     loud = 1.5 if lev and np.mean(lev) > np.median(d["level"]) + 2 else 0
     shape = ([0, -1, 1.5, 0][i % 4] + loud + st["center"] + 3 * ln.get("up", 0), st["arch"])
     ks = M.melody([(s, e - s) for s, e in rh], _chord_at(d, ln["bar"], div), lo, hi, shape,
                   M.rng_for(S["seed"], "m", ln["text"], ln["bar"] if mv else 0, mv), .9 if mv else .15, prev, close, per, div, st)
-    u = TPQ // div
     b0 = (ln["bar"] - 1) * per * TPQ
     ln["notes"] = [[b0 + s * u, b0 + e * u, _shift(d, k, b0 + s * u, ln.get("tr", 0)), y[0]] for (s, e), k, y in zip(rh, ks, syl)]
     return warn
@@ -257,7 +359,12 @@ def _shift(d, k, tick, tr):
 
 
 def _sig(d, ln):
-    return json.dumps([ln["text"], ln["beat"], _span(d, ln, len(L.syllables(ln["text"])[0]))], ensure_ascii=False)
+    return json.dumps([ln["text"], ln["beat"], ln.get("span")], ensure_ascii=False)
+
+
+def _ends_before(d, ln, notes, off):
+    """앞 줄의 음표를 off 틱 옮겨 이 줄에 쓰면 다음 줄 전에 끝나는지"""
+    return bool(notes) and max(b for _, b, _, _ in notes) + off <= ((ln["bar"] - 1) * d["per"] + _room(d, ln)) * TPQ
 
 
 def _fits(d, notes, off):
@@ -273,34 +380,200 @@ def _fits(d, notes, off):
     return ok * 2 >= strong
 
 
-def _place(d, rows, S, first=1):
-    """줄마다 시작 마디를 정한다."""
-    per, warn, cur = d["per"], [], None
+def _blocks(rows):
+    """줄 묶음. 빈 줄, 제목, 위치가 적힌 줄에서 나뉜다. 나뉜 곳이 하나도 없이 9줄 이상이면 4줄씩"""
+    out = []
+    for i, r in enumerate(rows):
+        if not out or r.get("brk") or r.get("part") or r["bar"] is not None or r["sec"] is not None:
+            out.append([])
+        out[-1].append(i)
+    if len(out) == 1 and len(out[0]) > 8 and rows[0]["bar"] is None and rows[0]["sec"] is None:
+        return [out[0][j:j + 4] for j in range(0, len(out[0]), 4)]
+    return out
+
+
+def _flow(d, rows, b, c, beat, span):
+    """묶음 b의 줄을 c마디(0부터 셈) beat박에서 시작해 차례로 놓는다. 다음 줄은 앞 줄이 알맞게 끝난 뒤 첫 마디에서.
+    반환: 다음 묶음이 올 수 있는 첫 마디(0부터 셈)"""
+    per = d["per"]
+    q = c * per + beat
+    for i in b:
+        rows[i]["bar"], rows[i]["beat"] = q // per + 1, q % per
+        q = (q // per + span[i]) * per if rows[i]["span"] else -(-(q + span[i] * per) // per) * per
+    return q // per
+
+
+def _auto(d, rows):
+    """위치가 적힌 줄은 그대로 두고, 위치가 없는 묶음을 곡의 구간에 맞춰 놓는다. 묶음 안에서 위치가 없는 줄은 앞 줄에 이어진다.
+    묶음(절, 후렴)은 구간이 시작하는 곳이나 4마디 단위에서 시작하고, 후렴(제목이 후렴이거나 같은 줄이 다른 곳에도 있는 묶음)은
+    큰 구간에, 나머지는 보통 구간에 둔다. 전주에서는 시작하지 않는다. 한 줄은 음절 수에 맞춰 1·2·4마디."""
+    per, bars = d["per"], d["bars"]
+    syl = [L.syllables(r["text"])[0] for r in rows]
+    span = [r["span"] or _need(d, s, True) for r, s in zip(rows, syl)]
+    blocks = _blocks(rows)
+    fixed = {k: (rows[b[0]]["bar"] - 1, rows[b[0]]["beat"]) for k, b in enumerate(blocks) if rows[b[0]]["bar"] is not None}
+    secs = [(int(a), int(b), float(l)) for a, b, l in d["sections"] if b > a] or [(0, bars, -20.)]
+    starts = {a for a, _, _ in secs}
+    ph = [a % 4 for a in starts if a]                            # 4마디 단위가 시작하는 위상: 구간 경계가 가장 많이 놓인 곳
+    ph = max(range(4), key=lambda r: (ph.count(r), r == 0))
+    top, mid = max(l for *_, l in secs), float(np.median([l for *_, l in secs]))
+    intro = secs[0][1] if len(secs) > 1 and secs[0][2] < mid - 1 else 0
+    count = {}
+    for r in rows:
+        count[r["text"].strip()] = count.get(r["text"].strip(), 0) + 1
+
+    def chorus(b):
+        p = rows[b[0]].get("part")
+        return p in ("chorus", "post-chorus") if p else 2 * sum(count[rows[i]["text"].strip()] > 1 for i in b) >= len(b)
+
+    def where(c):
+        return next(s for s in reversed(secs) if s[0] <= c)
+
+    def cost(k, c):
+        a, _, lv = where(c)
+        on = (c - ph) % 4 == 0
+        x = (0 if c == a else .25) if on else .45 if c == a else .8
+        x += 2 if c < intro else .6 if c < 2 else 0
+        loud = lv > top - 3
+        x += (0 if loud else 1.) if chorus(blocks[k]) else (.3 if loud and lv >= top - .5 else 0)
+        q = c
+        for i in blocks[k]:                                      # 한 줄이 구간 경계에 걸치면 어색하다
+            x += .4 * any(q < s < q + span[i] for s in starts)
+            q += span[i]
+        return x
+
+    def joined(k):                                               # 빈 줄이나 제목 없이 위치만 적힌 줄: 앞 묶음에 바로 이어져야 한다
+        r = rows[blocks[k][0]]
+        return k > 0 and not (r.get("brk") or r.get("part"))
+
+    size = [_flow(d, rows, b, *fixed[k], span) - fixed[k][0] if k in fixed else sum(span[i] for i in b) for k, b in enumerate(blocks)]
+    cand = sorted(starts | set(range(ph % 2, bars, 2)))
+    F = [{} for _ in blocks]
+    for k in range(len(blocks)):
+        mine = k in fixed
+        for c in ([fixed[k][0]] if mine else cand):
+            if not mine and c + size[k] > bars:
+                continue
+            here = 0 if mine else cost(k, c)
+            if k == 0:
+                F[0][c] = (here + (0 if mine else .1 * max(0, c - intro)), None)   # 전주가 끝나면 곧 부른다
+                continue
+            best = None
+            for p, (pc, _) in F[k - 1].items():
+                g = c - p - size[k - 1]
+                if g < 0 and not (mine and k - 1 in fixed):     # 직접 적은 위치끼리는 겹쳐도 그대로 둔다
+                    continue
+                g = max(g, 0)
+                v = pc + (.5 * g if mine and joined(k) else .04 * g + (.3 if g == 0 and c not in starts else 0))
+                if best is None or v < best[0]:
+                    best = (v, p)
+            if best:
+                F[k][c] = (best[0] + here, best[1])
+    warn = []
+    if F[-1]:
+        c, pos = min(F[-1], key=lambda c: F[-1][c][0]), [0] * len(blocks)
+        for k in range(len(blocks) - 1, -1, -1):
+            pos[k], c = c, F[k][c][1]
+        for k, b in enumerate(blocks):
+            if k not in fixed:
+                _flow(d, rows, b, pos[k], 0, span)
+    else:                                                        # 자리가 모자람: 줄을 짧게 잡고 앞 묶음에 이어 붙인다
+        span = [r["span"] or _need(d, s) for r, s in zip(rows, syl)]
+        need = sum(span)
+        if not fixed and need > bars:
+            raise A.UserError(f"가사가 곡보다 깁니다. {need}마디가 필요한데 곡은 {bars}마디입니다. 줄을 줄이거나 위치를 직접 적어 주세요.")
+        pos, c = [], intro if intro + need <= bars else 0
+        for k, b in enumerate(blocks):
+            c, bt = fixed.get(k, (c, 0))
+            pos.append(c)
+            c = _flow(d, rows, b, c, bt, span)
+        warn.append("위치가 없는 묶음을 둘 자리가 모자라 앞 묶음에 이어 붙였습니다" if fixed else "가사가 길어 줄 사이를 띄우지 못하고 이어 붙였습니다")
+    for k, b in enumerate(blocks[1:], 1):                        # 직접 옮긴 묶음이 다음 묶음을 덮는 경우
+        p, r = rows[blocks[k - 1][-1]], rows[b[0]]
+        if (r["bar"], r["beat"]) <= (p["bar"], p["beat"]):
+            warn.append(f"{b[0] + 1}번 줄이 {b[0]}번 줄과 같은 자리이거나 더 앞입니다({r['bar']}마디). 위치를 확인해 주세요")
+    free = [k for k in range(len(blocks)) if k not in fixed]
+    for k in free:
+        b = blocks[k]
+        if k:
+            rows[b[0]]["brk"] = True                             # 가사에 다시 적을 때 묶음 사이를 비운다
+        if chorus(b) and not rows[b[0]].get("part"):
+            rows[b[0]]["part"] = "chorus"
+    if not free:
+        return warn
+    head = ", ".join(f"{blocks[k][0] + 1}번 줄 {pos[k] + 1}마디{'(후렴)' if chorus(blocks[k]) else ''}" for k in free)
+    return [f"{'위치가 없는 묶음을' if fixed else '가사에 위치가 없어'} 곡의 구간에 맞춰 놓았습니다: {head}"] + warn
+
+
+def _place(d, rows, S=None, first=1):
+    """줄마다 시작 마디를 정한다. 적힌 위치는 그대로 두고, 위치가 없는 묶음은 곡의 구간에 맞춰 놓는다."""
+    per = d["per"]
     for i, r in enumerate(rows, first):
         if r["sec"] is not None:
             q = round(float(np.interp(r["sec"], d["grid"], np.arange(len(d["grid"])))))
             r["bar"], r["beat"] = q // per + 1, q % per
         elif r["bar"] is not None:
             r["beat"] = (r["beat"] or 1) - 1
-        else:
-            if cur is None:
-                cur = d["sections"][1][0] + 1 if len(d["sections"]) > 1 else 5
-                warn.append(f"1번 줄에 시작 마디가 없어 {cur}마디로 정했습니다")
-            r["bar"], r["beat"] = cur, 0
-        if not 1 <= r["bar"] <= d["bars"] or r["beat"] >= per:
+        if r["bar"] is not None and (not 1 <= r["bar"] <= d["bars"] or r["beat"] >= per):
             raise A.UserError(f"{i}번 줄 위치가 곡을 벗어납니다({r['bar']}마디). 곡은 {d['bars']}마디입니다.")
-        cap, n = per * 2, len(L.syllables(r["text"])[0])
-        cur = r["bar"] + (r["span"] or (2 if n <= 2 * cap - 3 else 4))
+    warn = _auto(d, rows) if rows else []
+    for i, r in enumerate(rows, first):
+        if not 1 <= r["bar"] <= d["bars"]:
+            raise A.UserError(f"{i}번 줄이 곡 끝을 넘어갑니다({r['bar']}마디). 곡은 {d['bars']}마디입니다. 줄을 줄이거나 앞 줄을 당겨 주세요.")
     return warn
 
 
-def _gaps(S):
+PART_KO = {"verse": "절", "pre-chorus": "후렴 앞", "chorus": "후렴", "post-chorus": "후렴 뒤", "bridge": "브리지", "interlude": "간주", "outro": "끝", "intro": "전주"}
+
+
+def lyrics_text(d, rows):
+    """줄 목록 -> 가사 글. 묶음 첫 줄과, 앞 줄에 그냥 이어지지 않는 줄에만 위치를 적는다.
+    그래서 묶음 첫 줄의 위치만 고치면 묶음이 통째로 옮겨지고, 위치를 지운 묶음은 다음에 다시 자동으로 놓인다."""
+    per, out, nxt = d["per"], [], None
+    for r in rows:
+        bar, beat = r.get("at") or (r["bar"], r["beat"])          # at: 가사가 많아 앞당기기 전의 자리
+        if r.get("part"):
+            out += ([""] if out else []) + [f"# {PART_KO.get(r['part'], r['part'])}"]
+        elif r.get("brk") and out:
+            out.append("")
+        q = (bar - 1) * per + beat
+        if r.get("part") or r.get("brk") or nxt is None or q != nxt or r.get("span"):
+            at = f"{bar}.{beat + 1}" if beat else str(bar)
+            out.append(f"[{at}/{r['span']}] {r['text']}" if r.get("span") else f"[{at}] {r['text']}")
+        else:
+            out.append(r["text"])
+        nxt = (q // per + r["span"]) * per if r.get("span") else -(-(q + _need(d, L.syllables(r["text"])[0], True) * per) // per) * per
+    return "\n".join(out)
+
+
+def needs_place(lyrics):
+    """위치가 없어 자동으로 놓을 묶음이 있는가"""
+    rows = L.parse(_text(lyrics))
+    return any(rows[b[0]]["bar"] is None and rows[b[0]]["sec"] is None for b in _blocks(rows))
+
+
+def tool_place(backing, lyrics, bpm=None, beats_per_bar=4, downbeat_shift=0, out_dir=None, name=None, fresh=False):
+    """가사의 빈 위치를 곡의 구간에 맞춰 채운다. fresh면 적힌 위치를 모두 지우고 처음부터. 반환: 가사 글, 놓은 결과"""
+    rows = L.parse(_text(lyrics))
+    if not rows:
+        raise A.UserError("가사가 비어 있습니다.")
+    if fresh:
+        for r in rows:
+            r.update(bar=None, beat=None, sec=None)
+    d, _ = analysis(backing, bpm, beats_per_bar, downbeat_shift, out_dir, name)
+    warns = _place(d, rows)
+    return lyrics_text(d, rows), warns
+
+
+def _gaps(S, per):
+    """줄을 시간 순으로 놓고, 다음 줄까지의 마디 수(gap)와 다음 줄이 시작하는 박(nxt, 곡 첫 박이 0)을 적는다"""
     S["lines"].sort(key=lambda x: (x["bar"], x["beat"]))
     ls = S["lines"]
     for a, b in zip(ls, ls[1:]):
         a["gap"] = max(1, b["bar"] - a["bar"] + (1 if b["beat"] >= 2 and b["bar"] == a["bar"] else 0))
+        a["nxt"] = (b["bar"] - 1) * per + b["beat"]
     if ls:
-        ls[-1]["gap"] = None
+        ls[-1]["gap"] = ls[-1]["nxt"] = None
 
 
 def _write(d, S, stem, mid=True):
@@ -353,7 +626,7 @@ def _compose(d, S):
         sig = _sig(d, ln)
         src = seen.get(sig)
         off = (ln["bar"] - src["bar"]) * d["per"] * TPQ if src else 0
-        if src and src["notes"] and _fits(d, src["notes"], off):  # 같은 가사(후렴)는 같은 멜로디
+        if src and src["notes"] and _fits(d, src["notes"], off) and _ends_before(d, ln, src["notes"], off):  # 같은 가사(후렴)는 같은 멜로디
             ln.update(notes=[[a + off, b + off, k, t] for a, b, k, t in src["notes"]], used=src["used"], n=src["n"])
         else:
             close = i == len(S["lines"]) or (ln["gap"] or 0) > 4 or i % 4 == 0
@@ -391,8 +664,8 @@ def tool_draft(backing, lyrics, range="C4-D5", variants=1, seed=0, bpm=None, bea
     warns = _place(d, rows, base)
     out, over = [], 0
     for st in list(M.STYLES)[:int(variants)]:
-        S = dict(base, lines=[dict(bar=r["bar"], beat=r["beat"], span=r["span"], text=r["text"], part=r.get("part"), style=st) for r in rows])
-        _gaps(S)
+        S = dict(base, lines=[dict(bar=r["bar"], beat=r["beat"], span=r["span"], text=r["text"], part=r.get("part"), brk=r.get("brk"), style=st) for r in rows])
+        _gaps(S, d["per"])
         warns += _compose(d, S)
         stem = d["stem"] + (f"_{st}" if variants > 1 else "")
         notes, ov = _write(d, S, stem, variants == 1)
@@ -435,7 +708,7 @@ def _mirror(d, S, hit):
             if any(b is x for x in done) or b["text"] != a["text"] or b["beat"] != a["beat"] or not a["notes"]:
                 continue
             off = (b["bar"] - a["bar"]) * d["per"] * TPQ
-            if a.get("used", 1) > (b.get("gap") or 99) or not _fits(d, a["notes"], off):
+            if not _ends_before(d, b, a["notes"], off) or not _fits(d, a["notes"], off):
                 warns.append(f"{i}번 줄은 가사가 같지만 그 자리 화음이나 길이에 맞지 않아 그대로 두었습니다")
                 continue
             b.update({k: a[k] for k in ("mv", "up", "rv", "tr", "used", "n") if k in a}, notes=[[p + off, q + off, k, t] for p, q, k, t in a["notes"]])
@@ -471,6 +744,7 @@ def tool_revise(project, edits, preview=True, same=False):
                     raise A.UserError(f"위치는 '11', '11.3', '1:20'처럼 적어 주세요: {e['at']}")
                 _place(d, r, S, k or 1)
                 ln.update(bar=r[0]["bar"], beat=r[0]["beat"])
+                ln.pop("at", None)
                 if r[0]["span"]:
                     ln["span"] = r[0]["span"]
                 rebuild = moved = True
@@ -492,7 +766,7 @@ def tool_revise(project, edits, preview=True, same=False):
             elif tr and not rebuild:
                 ln["_show"] = True
     S["lines"] = [x for x in ls if not any(x is y for y in drop)]
-    _gaps(S)
+    _gaps(S, d["per"])
     for ln in dirty:
         if any(ln is x for x in S["lines"]):
             i = S["lines"].index(ln)
@@ -602,8 +876,10 @@ def _imported(d, S, stem, warns, head, preview):
     return "\n".join(o + [f"노래 {os.path.basename(stem)}.ufdata"] + _warn(d, S, warns, over) + [f"곡 {stem}"])
 
 
-def _from_score(path, lyrics, backing, name, out_dir):
-    """ACE Music/YuE2 악보 -> d, S, 주의, 첫 줄"""
+def _from_score(path, lyrics, backing, name, out_dir, song=None):
+    """ACE Music/YuE2 악보 -> d, S, 주의, 첫 줄.
+    song: 이 악보로 Flash가 만든 소리. 악보에 적힌 BPM과 실제 빠르기가 다를 수 있어(125 -> 124) 실제 값을 쓰고,
+    악보 1마디가 소리의 몇 초에 있는지 찾아 둔다(Flash는 첫 마디 일부를 빼고 시작하기도 한다)."""
     with open(path, encoding="utf-8-sig", errors="replace") as f:
         try:
             q = score.read(f.read(2_000_000))
@@ -628,10 +904,22 @@ def _from_score(path, lyrics, backing, name, out_dir):
         H.append(dict(key=key, scale=[int((key + s) % 12) for s in A.MAJ], chord=(A.FLAT if key in (1, 3, 5, 8, 10) else A.SHARP)[r] + ("m" if mi else ""), tones=[r, (r + (3 if mi else 4)) % 12, (r + 7) % 12], heard=True))
     stem = os.path.join(_out([path], out_dir), _stem([path], name))
     os.makedirs(os.path.dirname(stem), exist_ok=True)
-    d = dict(key="score", wav=None, bpm=bpm, per=per, bars=bars, grid=[round(i * 60 / bpm, 4) for i in range(bars * per + 9)], harmony=H, level=[-20.] * bars,
-             sections=[[0, bars, -20.]], stem=stem)
+    grid, steady = None, False
+    if song:
+        x = A.load_mix(_paths(song))
+        real = A.tempo_near(x, q["bpm"])
+        if abs(real / q["bpm"] - 1) < .05 and int(round(real)) != bpm:
+            warns.append(f"악보에는 {bpm} BPM으로 적혀 있지만 Flash 노래는 {int(round(real))} BPM이라 노래에 맞췄습니다")
+            bpm = int(round(real))
+        try:
+            grid, _, _ = A.follow(x, bpm, per, bars, H, _beats(N))
+            grid, steady = _steady(grid, bpm)
+        except Exception:                                         # 못 찾으면 악보 시간 그대로
+            grid = None
+    d = dict(key="score", wav=None, bpm=bpm, per=per, bars=bars, harmony=H, level=[-20.] * bars, sections=[[0, bars, -20.]], stem=stem, steady=steady,
+             grid=[round(float(v), 4) for v in grid] if grid is not None else [round(i * 60 / bpm, 4) for i in range(bars * per + 9)])
     if backing:
-        b, _ = analysis(backing, q["bpm"], per, 0, os.path.dirname(stem), os.path.basename(stem) + "_반주")
+        b, _ = analysis(backing, bpm, per, 0, os.path.dirname(stem), os.path.basename(stem) + "_반주")
         d["wav"] = b["wav"]
         if b["bpm"] != bpm:
             warns.append(f"악보는 {bpm} BPM인데 반주는 {b['bpm']} BPM으로 들립니다")
@@ -670,12 +958,20 @@ def _from_score(path, lyrics, backing, name, out_dir):
                 g.append([])
             g[-1].append([*x, "라"])
         lines = [("라" * len(x), None, x) for x in g]
+    flat = sorted((n for _, _, ns in lines for n in ns), key=lambda n: n[0])
+    before = [n[:2] for n in flat]
+    left = M.ease(flat, int(np.ceil(MIN_NOTE * bpm / 60 * 8 - 1e-6)) * 60)      # 0.2초보다 짧은 음은 이웃에서 시간을 빌린다
+    moved = sum(a != n[:2] for a, n in zip(before, flat))
+    if moved:
+        warns.append(f"너무 짧아 발음이 묻힐 음 {moved}개는 옆 음을 조금 당기거나 늦춰 늘렸습니다")
+    if left:
+        warns.append(f"그래도 짧은 음이 {left}개 남았습니다. VOX Factory에서 들어 보고 필요하면 늘려 주세요")
     ks = [n[2] for n in N]
     S = dict(analysis=fa, stem=stem, lo=min(min(ks), max(ks) - 10), hi=max(max(ks), min(ks) + 10), seed=0, parts=parts, lines=[])
     for t, p, ns in lines:
         b = ns[0][0] // bar
         S["lines"].append(dict(bar=b + 1, beat=(ns[0][0] - b * bar) // TPQ, span=None, text=t, part=p, style="A", notes=ns, n=len(ns), used=(ns[-1][1] - 1) // bar - b + 1))
-    _gaps(S)
+    _gaps(S, d["per"])
     for l in S["lines"]:
         l["span"] = min(l["used"], l["gap"] or 99)
     return d, S, warns, f"악보 {bpm} BPM {per}/4 {bars - 1}마디, {len(S['lines'])}줄 {sum(len(l['notes']) for l in S['lines'])}음절"
@@ -715,12 +1011,12 @@ def tool_score(project, backing=False):
     return "\n".join(o + [f"실행 {cmd}", f"곡 {stem}"])
 
 
-def tool_import(path, to=None, backing=None, title=None, name=None, track=1, out_dir=None, preview=True, lyrics=None):
+def tool_import(path, to=None, backing=None, title=None, name=None, track=1, out_dir=None, preview=True, lyrics=None, song=None):
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
         raise A.UserError(f"파일이 없습니다: {path}")
     if path.lower().endswith(".abc"):
-        d, S, warns, head = _from_score(path, lyrics, backing, name, out_dir)
+        d, S, warns, head = _from_score(path, lyrics, backing, name, out_dir, song)
         return _imported(d, S, d["stem"], warns, head, preview)
     bpm, per, notes, ntr = _read_score(path, int(track))
     warns = [f"트랙이 {ntr}개라 {track}번을 읽었습니다(--track)"] if ntr > 1 else []
@@ -759,7 +1055,7 @@ def tool_import(path, to=None, backing=None, title=None, name=None, track=1, out
                 cur = old[cur][4]
             S["lines"][cur]["notes"].append([n[0], n[1], n[2], w])
         S["lines"] = [l for l in S["lines"] if l["notes"]]
-        _gaps(S)
+        _gaps(S, d["per"])
         head = f"{len(notes)}음절 중 {len(notes) - same}개가 초안과 다름(새 음표 {new}개, 지운 음표 {len(old) - sum(i >= 0 for i in al)}개), 가사 출처: {src}"
     else:
         if not words:
@@ -793,7 +1089,7 @@ def tool_import(path, to=None, backing=None, title=None, name=None, track=1, out
             b = q[0][0] // (per * TPQ)
             S["lines"].append(dict(bar=b + 1, beat=(q[0][0] - b * per * TPQ) // TPQ, span=None, text="".join(n[3] for n in q), raw=True, style="A", notes=q, n=len(q),
                                    used=(q[-1][1] - 1) // (per * TPQ) - b + 1))
-        _gaps(S)
+        _gaps(S, d["per"])
         for l in S["lines"]:
             l["span"] = min(l["used"], l["gap"] or 99)
         head = f"{bpm:g} BPM {per}/4, {len(S['lines'])}줄 {len(notes)}음절, 가사 출처: {src}"
@@ -806,11 +1102,14 @@ def main():
         s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("analyze", "draft"):
+    for c in ("analyze", "draft", "place"):
         q = sp.add_parser(c)
         q.add_argument("backing", nargs="+", help="반주 파일. 여러 개면 합친다(보컬 트랙은 빼고)")
-        if c == "draft":
+        if c != "analyze":
             q.add_argument("--lyrics", "-l", required=True, help="가사 파일 또는 가사 자체")
+        if c == "place":
+            q.add_argument("--fresh", action="store_true", help="적힌 위치를 모두 지우고 처음부터 놓기")
+        if c == "draft":
             q.add_argument("--variants", "-v", type=int, default=1, help="1~3개 안")
             q.add_argument("--range", default="C4-D5", help="음역. 남자는 C3-D4 정도")
             q.add_argument("--seed", type=int, default=0, help="바꾸면 전체가 다른 멜로디")
@@ -858,6 +1157,9 @@ def main():
             if not e:
                 raise A.UserError("무엇을 바꿀지 적어 주세요(--text, --at, --melody, --rhythm, --transpose, --delete).")
             t = tool_revise(pj, [dict(e, line=k) for k in ([0] if ln == "all" else map(int, ln.split(",")))], pv, sm)
+        elif c == "place":
+            text, warns = tool_place(**a)
+            t = "\n".join([text, ""] + ["주의: " + w for w in warns])
         else:
             t = {"analyze": tool_analyze, "draft": tool_draft, "pick": tool_pick, "import": tool_import, "score": tool_score}[c](**a)
         print(t)

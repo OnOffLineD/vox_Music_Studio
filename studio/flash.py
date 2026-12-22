@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import random
 import subprocess
 import sys
 import threading
@@ -25,8 +27,18 @@ _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # 프
 Progress = Optional[Callable[[float, str], None]]
 
 
+FAILED = "Flash를 켜지 못했습니다. 그래픽 메모리를 쓰는 다른 프로그램을 끄거나 '메모리 절약'으로 바꿔 보세요.\n"
+
+
 class FlashError(RuntimeError):
     pass
+
+
+class Cancelled(FlashError):
+    """사용자가 멈춘 것"""
+
+    def __init__(self) -> None:
+        super().__init__("만들기를 멈췄습니다.")
 
 
 def _call(port: int, path: str, body: Any = None, timeout: float = 30) -> Any:
@@ -44,6 +56,19 @@ def _call(port: int, path: str, body: Any = None, timeout: float = 30) -> Any:
         raise FlashError(f"Flash가 거절했습니다: {text or e}") from e
     except (OSError, ValueError) as e:
         raise FlashError("Flash와 연결이 끊어졌습니다. 설정에서 켜져 있는지 확인해 주세요.") from e
+
+
+def _discard(port: int, sid: str) -> None:
+    """만들다 만 조각을 Flash의 보관함에서 지운다. 완전히 멈춘 뒤에만 지워지고, 줄 선 곡은 차례가 온 뒤에야 멈춰지므로 될 때까지 다시 한다"""
+    for _ in range(300):
+        for path, body in (("/api/library", {"action": "delete_song", "id": sid}), (f"/api/sessions/{sid}/stop", {})):
+            try:
+                _call(port, path, body)
+                if body:
+                    return
+            except FlashError:
+                pass
+        time.sleep(2)
 
 
 def _ours(port: int, timeout: float) -> bool:
@@ -151,12 +176,13 @@ class Flash:
             r = info.get("readiness")
             if r == "ready":
                 return self._fresh()
-            if r == "failed" or (proc is not None and proc.poll() not in (None, 0)):
-                raise FlashError("Flash를 켜지 못했습니다. 그래픽 메모리를 쓰는 다른 프로그램을 끄거나 '메모리 절약'으로 바꿔 보세요.\n" + self.tail())
-            if port is None and proc is not None and proc.poll() == 0:   # 명령은 끝났는데 서비스가 없다
+            if r == "failed":
+                raise FlashError(FAILED + self.tail())
+            # 켜는 명령은 서비스가 늦게 답하면 10초쯤 뒤 오류로 끝나지만, 서비스는 계속 모델을 읽는다. 그래서 서비스가 없을 때만 실패로 본다
+            if port is None and proc is not None and proc.poll() is not None:
                 gone = gone or time.time()
                 if time.time() - gone > 20:
-                    raise FlashError("켜는 명령은 끝났지만 Flash가 응답하지 않습니다.\n" + self.tail())
+                    raise FlashError((FAILED if proc.poll() else "켜는 명령은 끝났지만 Flash가 응답하지 않습니다.\n") + self.tail())
             else:
                 gone = None
             if progress:
@@ -186,34 +212,61 @@ class Flash:
         return self._fresh()
 
     # ---------- 곡 만들기 ----------
-    def song(self, dest: Path, progress: Progress = None, **fields: Any) -> Dict[str, Any]:
+    def song(self, dest: Path, progress: Progress = None, stop: Optional[Callable[[], bool]] = None, source: Optional[str] = None, keep: float = 0,
+             **fields: Any) -> Dict[str, Any]:
         """한 곡을 만들어 dest(.flac)에 저장한다. 악보가 있으면 같은 이름의 .abc도 저장한다.
 
-        돌려주는 id는 Flash가 보관하는 원본의 ID다. 이어 만들기 같은 기능이 이 ID를 쓴다.
+        source(Flash가 보관하는 곡의 ID)를 주면 그 곡의 앞 keep초를 남기고 뒤를 새로 만든다. 악보와 설정은 그 곡의 것을 쓴다.
+        stop()이 참이 되면 멈추고 Cancelled를 낸다. 돌려주는 id는 Flash가 보관하는 원본의 ID다.
         """
         port = self.find()
         if not port:
             raise FlashError("Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
         body = {k: v for k, v in fields.items() if v not in (None, "")}
-        s = _call(port, "/api/sessions", body)
+        if source:
+            seed = body["seed"] if body.get("seed") is not None else random.randrange(1 << 31)
+            try:
+                s = _call(port, f"/api/sessions/{source}/retake", {"seconds": round(float(keep), 2), "seed": seed}, timeout=120)
+            except FlashError as e:
+                raise FlashError(f"이 곡을 이어 만들 수 없습니다. Flash에 남아 있는 원본(ace_music/songs)이 필요합니다.\n{e}") from e
+        else:
+            s = _call(port, "/api/sessions", body)
         sid, since, total = s["id"], 0, float(body.get("duration") or 0)
         seed = (s.get("options") or {}).get("seed")
         meta: Dict[str, Any] = {}
         score, error, done, status = body.get("score"), None, 0.0, s.get("status")
-        head = 0.08 if score else 0.3                      # 계획과 악보가 차지하는 몫. 악보를 주면 쓰는 시간이 없다
+        head = 0.08 if score or source else 0.3            # 계획과 악보가 차지하는 몫. 악보를 주면 쓰는 시간이 없다
         played = heard = 0.0                               # 연주로 정해진 길이, 소리로 바뀐 길이(초)
-        say = progress or (lambda p, t: None)
-        misses = 0
+        stopping = False
+        say = lambda p, t: progress(p, t) if progress and not stopping else None  # noqa: E731
+        misses = waited = 0
         while True:
+            if stop and not stopping and stop():
+                say(done, "멈추는 중...")
+                stopping = True
+                try:
+                    _call(port, f"/api/sessions/{sid}/stop", {})
+                except FlashError:                         # 막 끝난 곡
+                    pass
             try:
                 r = _call(port, f"/api/sessions/{sid}/events?since={since}", timeout=20)
                 misses = 0
-            except FlashError:
-                misses += 1
+            except FlashError:                             # 줄을 선 곡은 아직 기록이 없어 오류가 난다
+                try:
+                    status = _call(port, f"/api/sessions/{sid}", timeout=20).get("status")
+                except FlashError:
+                    status = None
+                misses = 0 if status == "queued" else misses + 1
                 if misses > 5:
                     raise
-                time.sleep(1)
-                continue
+                r = {"status": status}
+            if r.get("status") == "queued":
+                if stopping:                               # 차례가 오기 전에 멈추면 앞 곡을 기다리지 않는다
+                    status = "queued"
+                    break
+                waited += 1
+                if waited > 3:
+                    say(done, "Flash가 다른 곡을 만들고 있어 차례를 기다리는 중...")
             for e in r.get("events") or []:
                 since = max(since, e.get("seq") or 0)
                 k = e.get("event")
@@ -222,7 +275,7 @@ class Flash:
                     total = total or float(meta.get("duration") or 0)
                 elif k == "status" and e.get("seed") is not None:
                     seed = e["seed"]
-                elif k == "abc_final":
+                elif k == "abc_final" or (k == "abc" and source):   # 이어 만든 곡은 원래 악보를 abc로 알려 준다
                     score = e.get("text") or score
                 elif k == "error":
                     error = e.get("message")
@@ -248,6 +301,9 @@ class Flash:
                     break
             else:
                 time.sleep(0.8)
+        if stopping and status != "complete":
+            threading.Thread(target=_discard, args=(port, sid), daemon=True).start()
+            raise Cancelled()
         if status != "complete":
             raise FlashError(f"곡을 끝까지 만들지 못했습니다({status}). {error or ''}".strip())
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -256,7 +312,7 @@ class Flash:
             dest = dest.with_suffix(".wav")
             data = _call(port, f"/api/sessions/{sid}/wav", timeout=300)
         dest.write_bytes(data)
-        if not score and body.get("abc"):
+        if not score and (body.get("abc") or source):
             try:
                 score = _call(port, f"/api/sessions/{sid}/score", {}, timeout=60).get("abc")
             except FlashError:
@@ -265,7 +321,7 @@ class Flash:
             dest.with_suffix(".abc").write_text(score, encoding="utf-8", newline="\n")
         return {"id": sid, "path": str(dest), "seed": seed, "meta": meta, "score": score}
 
-    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None) -> Iterator[Dict[str, Any]]:
+    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None, stop: Optional[Callable[[], bool]] = None) -> Iterator[Dict[str, Any]]:
         """요청한 수만큼 차례로 만든다. 한 곡이 끝날 때마다 돌려준다"""
         n = max(1, min(4, int(payload.get("batch_size") or 1)))
         seed = -1 if payload.get("use_random_seed") else int(payload["seed"] if payload.get("seed") is not None else -1)
@@ -274,7 +330,7 @@ class Flash:
             t = time.time()
             cb = (lambda p, s, i=i: progress_cb((i + p) / n, s + (f" ({i + 1}/{n})" if n > 1 else ""))) if progress_cb else None
             r = self.song(
-                save_dir / f"flash_{i + 1}.flac", cb, caption=payload.get("caption") or "",
+                save_dir / f"flash_{i + 1}.flac", cb, stop, caption=payload.get("caption") or "",
                 lyrics=payload.get("lyrics") if sung else None, language=lang if sung and lang != "unknown" else None,
                 duration=payload.get("duration") or None, bpm=payload.get("bpm") or None, keyscale=_key(payload.get("keyscale")),
                 timesignature=int(payload["timesignature"]) if payload.get("timesignature") else None, seed=seed + i if seed >= 0 else None, abc=True,
@@ -283,12 +339,14 @@ class Flash:
 
 
 # ---------- 스튜디오가 닫히면 Flash도 끄기 ----------
-def guard(port: int) -> subprocess.Popen:
-    """스튜디오가 끝나기를 기다렸다가 Flash를 끄는 도우미를 띄운다.
+def guard(port: int) -> Optional[subprocess.Popen]:
+    """스튜디오가 끝나기를 기다렸다가 Flash를 끄는 도우미를 띄운다. STUDIO_KEEP_FLASH=1이면 띄우지 않는다.
 
     창을 닫거나 강제로 끝내면 서버 안의 종료 처리는 실행되지 않는다. 그래서 따로 띄운 프로그램이
     통로(stdin)를 붙잡고 있다가, 스튜디오가 어떻게 끝나든 통로가 끊기면 Flash를 끈다.
     """
+    if os.environ.get("STUDIO_KEEP_FLASH") == "1":
+        return None
     return subprocess.Popen([sys.executable, str(Path(__file__).resolve()), str(port)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 

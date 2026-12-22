@@ -35,28 +35,29 @@ def weight(s, per, div):
     return 2. if s % (div // 2 or 1) == 0 and div > 2 else (2. if div == 2 else 3.)
 
 
-def rhythm(syl, per, div, bars, off, rng, noise, beat=1.):
-    """syl: (표기, 첫, 끝, 늘임). off: 시작 칸. 반환 [(시작, 끝)] 또는 None(안 들어감)"""
-    total = bars * per * div
-    rest = max(1, div // 2 if bars == 1 else div)            # 숨 쉴 자리
+def rhythm(syl, per, div, total, off, rng, noise, beat=1., short=1, breath=0):
+    """syl: (표기, 첫, 끝, 늘임). 칸은 한 박을 div로 나눈 것이고 줄이 시작하는 마디의 첫 칸이 0.
+    off 칸부터 부르고 total - breath 칸 전에 끝낸다. short: 한 음절에 주는 가장 짧은 칸 수(발음이 들릴 길이).
+    반환 [(시작, 끝)] 또는 None(안 들어감)"""
     n = len(syl)
-    last_on = total - rest - (1 if bars == 1 else div)
-    unit = max(1, div // 2)                                  # 기본 음 길이(8분음표)
-    room = (last_on - off) / max(1, n)
-    if room < 1:
+    end = total - breath
+    if n == 0 or off + n * short > end:
         return None
-    if room < unit:
-        unit = 1
+    unit = max(short, div // 2 or 1)                          # 보통 음 길이: 8분음표, 빠른 곡이면 더 길게
+    hold = [int(round(2 * unit * s[3])) for s in syl]
+    hard = end - short                                        # 마지막 음이 시작할 수 있는 가장 늦은 칸
+    soft = max(off, end - max(short, div))                    # 마지막 음은 한 박쯤 끌면 좋다
+    room = (soft - off) / n
     J = rng.normal(0, noise, (n, total + 1)) if noise else np.zeros((n, total + 1))
     best = {off + s: (beat * weight(off + s, per, div) * .8 + 1.1 * s / unit + J[0, off + s], (off + s,)) for s in range(0, max(1, div))
-            if off + s + (n - 1) <= last_on}
+            if off + s + (n - 1) * short <= hard}
     for k in range(1, n):
         nx = {}
-        tgt = unit * (2 if syl[k - 1][2] and room > 1.3 * unit else 1) + 2 * unit * syl[k - 1][3]
+        tgt = unit * (2 if syl[k - 1][2] and room > 1.3 * unit else 1) + hold[k - 1]
         for s, (c, p) in best.items():
-            for g in range(1, 4 * unit + 2 * unit * syl[k - 1][3] + 1):
+            for g in range(short, max(short, 4 * unit + hold[k - 1]) + 1):
                 t = s + g
-                if t + (n - 1 - k) > last_on:
+                if t + (n - 1 - k) * short > hard:
                     break
                 cc = c + .9 * abs(g - tgt) / unit + beat * (1. if syl[k][1] else .35) * weight(t, per, div) + J[k, t]
                 if t not in nx or cc < nx[t][0]:
@@ -64,11 +65,40 @@ def rhythm(syl, per, div, bars, off, rng, noise, beat=1.):
         best = nx
         if not best:
             return None
-    want = off + (last_on - off) * .85
-    c, p = min((c + .22 * abs(s - want) / unit, p) for s, (c, p) in best.items())
-    ends = [min(p[i + 1], p[i] + (2 * unit if not syl[i][2] else 4 * unit) + 2 * unit * syl[i][3]) for i in range(n - 1)]
-    ends.append(min(total - rest, p[-1] + (4 + 2 * syl[-1][3]) * unit))
+    want = off + (soft - off) * .85
+    c, p = min((c + .22 * abs(s - want) / unit + 2.5 * max(0, s - soft) / unit, p) for s, (c, p) in best.items())
+    ends = [min(p[i + 1], p[i] + max(short, (2 * unit if not syl[i][2] else 4 * unit) + hold[i])) for i in range(n - 1)]
+    ends.append(min(end, p[-1] + (4 * unit + hold[-1])))
     return list(zip(p, ends))
+
+
+def ease(notes, least):
+    """least 틱보다 짧은 음을 붙어 있는 이웃 음이나 쉼표에서 시간을 빌려 늘린다.
+    notes: 시작 순으로 정렬된 [[시작, 끝, 음, 글자], ...], 그 자리에서 고친다. 반환: 그래도 짧은 음 수"""
+    left = 0
+    for i, x in enumerate(notes):
+        need = least - (x[1] - x[0])
+        if need <= 0:
+            continue
+        nx = notes[i + 1] if i + 1 < len(notes) else None
+        pv = notes[i - 1] if i else None
+        take = min(need, max(0, nx[0] - x[1]) if nx else need)   # 뒤의 쉼표
+        x[1] += take
+        need -= take
+        if need > 0 and nx and nx[0] == x[1] and nx[1] - nx[0] - need >= least:   # 뒤 음을 조금 늦춘다
+            nx[0] += need
+            x[1] += need
+            need = 0
+        if need > 0 and pv:                                      # 앞 쉼표, 그래도 모자라면 앞 음을 조금 줄인다
+            take = min(need, max(0, x[0] - pv[1]))
+            x[0] -= take
+            need -= take
+            if need > 0 and pv[1] == x[0] and pv[1] - pv[0] - need >= least:
+                pv[1] -= need
+                x[0] -= need
+                need = 0
+        left += need > 0
+    return left
 
 
 def melody(ev, chord_at, lo, hi, shape, rng, noise, prev=None, close=False, per=4, div=2, style=STYLES["A"]):

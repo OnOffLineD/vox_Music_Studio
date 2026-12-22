@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import threading
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from flash import Flash, guard
+from flash import Cancelled, Flash, guard
 from library import TrackLibrary
 from vox import V, make_router
 
@@ -45,7 +46,7 @@ jobs_lock = threading.Lock()
 jobs: Dict[str, Dict[str, Any]] = {}
 
 
-def _create_job(kind: str, label: str) -> Dict[str, Any]:
+def _create_job(kind: str, label: str, can_cancel: bool = False) -> Dict[str, Any]:
     job_id = uuid.uuid4().hex[:10]
     job = {
         "id": job_id,
@@ -56,6 +57,8 @@ def _create_job(kind: str, label: str) -> Dict[str, Any]:
         "stage": "대기 중...",
         "result": None,
         "error": None,
+        "can_cancel": can_cancel,
+        "cancel": False,
         "created_at": time.time(),
         "updated_at": time.time(),
     }
@@ -69,6 +72,11 @@ def _update_job(job_id: str, **kwargs: Any) -> None:
         if job_id in jobs:
             jobs[job_id].update(kwargs)
             jobs[job_id]["updated_at"] = time.time()
+
+
+def _cancelled(job_id: str) -> bool:
+    with jobs_lock:
+        return bool(jobs.get(job_id, {}).get("cancel"))
 
 
 def _probe_audio_duration(file_path: str) -> Optional[float]:
@@ -119,6 +127,11 @@ class GenerateRequest(BaseModel):
     batch_size: int = Field(default=1, ge=1, le=4)
     seed: int = -1
     use_random_seed: bool = True
+
+
+class RetakeRequest(BaseModel):
+    track_id: str
+    seconds: float = Field(ge=1, le=600)  # 앞에서 남길 길이
 
 
 class TrackUpdateRequest(BaseModel):
@@ -194,20 +207,22 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
 
     payload = dict(req.model_dump(), engine="flash")
     label = req.title.strip() or (req.caption[:36] + ("..." if len(req.caption) > 36 else ""))
-    job = _create_job("generate", label)
+    job = _create_job("generate", label, can_cancel=True)
 
     def _run() -> None:
+        made, notes = [], []
         try:
+            if _cancelled(job["id"]):  # 차례를 기다리는 동안 멈춘 것
+                raise Cancelled()
             t = time.time()
             _update_job(job["id"], status="running", progress=0.02, stage="Flash에 요청하는 중...")
             folder = SONGS_DIR / f"gen_{time.strftime('%Y%m%d_%H%M%S')}_{job['id'][:6]}"
             title = req.title.strip() or req.caption.split(",")[0].strip()[:40]
-            made, notes = [], []
 
             def _on_progress(val: float, desc: str) -> None:
                 _update_job(job["id"], progress=max(0.02, min(0.98, val)), stage=desc)
 
-            for song in flash.generate(payload, folder, _on_progress):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
+            for song in flash.generate(payload, folder, _on_progress, lambda: _cancelled(job["id"])):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
                 meta, score = song["meta"], _score_facts(song["path"])
                 duration, bpm = _probe_audio_duration(song["path"]), meta.get("bpm") or req.bpm
                 lang = meta.get("language")
@@ -238,10 +253,61 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
             elapsed = round(time.time() - t, 1)
             _update_job(job["id"], status="completed", progress=1.0, stage=f"완료 ({elapsed}초)", result={"tracks": made, "elapsed": elapsed, "notes": notes})
         except Exception as exc:
+            more = f" 먼저 끝난 {len(made)}곡은 라이브러리에 있습니다." if made else ""
+            _update_job(job["id"], status="failed", stage="생성 실패", error=str(exc) + more)
+
+    gpu_executor.submit(_run)
+    return {"job_id": job["id"], "status": "queued"}
+
+
+@app.post("/api/retake")
+def retake_endpoint(req: RetakeRequest) -> Dict[str, Any]:
+    """곡의 앞부분은 두고 뒤를 새로 만든다. 원래 곡은 그대로 남는다"""
+    track = library.get_track(req.track_id)
+    if not track or not track.get("flash_id"):
+        raise HTTPException(status_code=400, detail="Flash로 만든 곡만 이어 만들 수 있습니다.")
+    if not flash.status()["running"]:
+        raise HTTPException(status_code=409, detail="Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
+    if track.get("duration") and req.seconds > track["duration"] - 2:
+        raise HTTPException(status_code=400, detail="곡이 거의 끝난 자리입니다. 더 앞을 골라 주세요.")
+    at = f"{int(req.seconds) // 60}:{int(req.seconds) % 60:02d}"
+    title = re.sub(r" \(\d+:\d\d부터 새로\)$", "", track["title"]) + f" ({at}부터 새로)"
+    job = _create_job("generate", title, can_cancel=True)
+
+    def _run() -> None:
+        try:
+            if _cancelled(job["id"]):
+                raise Cancelled()
+            t = time.time()
+            _update_job(job["id"], status="running", progress=0.02, stage="앞부분을 가져오는 중...")
+            dest = SONGS_DIR / f"gen_{time.strftime('%Y%m%d_%H%M%S')}_{job['id'][:6]}" / "flash_1.flac"
+            song = flash.song(dest, lambda p, s: _update_job(job["id"], progress=max(0.02, min(0.98, p)), stage=s), lambda: _cancelled(job["id"]),
+                              source=track["flash_id"], keep=req.seconds)
+            elapsed = round(time.time() - t, 1)
+            made = library.add_track(
+                file_path=song["path"], title=title, caption=track.get("caption") or "", lyrics=track.get("lyrics") or "", task_type="retake",
+                # 설정 불러오기는 원래 곡의 설정과 시드를 쓴다. 이어 만든 곡은 시드만으로 다시 나오지 않는다
+                params=dict(track.get("params") or {}, retake={"from": track["id"], "seconds": req.seconds, "seed": song["seed"]}),
+                metas=dict(track.get("metas") or {}, elapsed=elapsed, notes=[]), model_info=track.get("model_info") or {},
+                duration_sec=_probe_audio_duration(song["path"]), seed=track.get("seed"), flash_id=song["id"],
+            )
+            _update_job(job["id"], status="completed", progress=1.0, stage=f"완료 ({elapsed}초)", result={"tracks": [made], "elapsed": elapsed, "notes": []})
+        except Exception as exc:
             _update_job(job["id"], status="failed", stage="생성 실패", error=str(exc))
 
     gpu_executor.submit(_run)
     return {"job_id": job["id"], "status": "queued"}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> Dict[str, Any]:
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+        if job["can_cancel"] and job["status"] in ("queued", "running"):
+            job["cancel"] = True
+        return dict(job)
 
 
 @app.get("/api/jobs/{job_id}")
@@ -325,7 +391,7 @@ def serve_uploaded_audio(filename: str) -> FileResponse:
 
 # ----------------------------- VOX Factory 보컬 초안 -----------------------------
 
-app.include_router(make_router(PROJECT_ROOT / "vox_projects", _resolve_audio_ref, _create_job, _update_job, flash.song, gpu_executor))
+app.include_router(make_router(PROJECT_ROOT / "vox_projects", _resolve_audio_ref, _create_job, _update_job, flash.song, gpu_executor, _cancelled))
 
 
 # ----------------------------- 화면 -----------------------------
@@ -359,4 +425,5 @@ if __name__ == "__main__":
     try:
         uvicorn.run(app, host=host, port=port, log_level="info")
     finally:
-        watcher.stdin.close()  # 만들던 곡이 있어도 기다리지 않고 바로 Flash를 끈다
+        if watcher:
+            watcher.stdin.close()  # 만들던 곡이 있어도 기다리지 않고 바로 Flash를 끈다

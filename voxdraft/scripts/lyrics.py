@@ -53,18 +53,20 @@ def section(name):
 
 def parse(text):
     """[9마디] 가사 / [9.3] 9마디 셋째 박 / [1:24.5] 또는 [84.5초] 원곡 시간 / [9/4] 4마디에 걸쳐. 표시가 없으면 앞 줄에 이어서.
-    '# 후렴'이나 [Chorus]처럼 제목만 있는 줄은 다음 줄부터의 구간 이름."""
-    out, sec = [], None
+    '# 후렴'이나 [Chorus]처럼 제목만 있는 줄은 다음 줄부터의 구간 이름. 빈 줄이나 제목 뒤의 첫 줄은 brk(새 덩어리)."""
+    out, sec, brk = [], None, False
     for raw in text.replace("\r", "").split("\n"):
         l = raw.strip()
         if not l:
+            brk = True
             continue
         h = HEAD.match(l)
         if h:
             sec = section(h[1] or h[2] or "") or sec
+            brk = True
             continue
         m = MARK.match(l)
-        d = dict(bar=None, beat=None, sec=None, span=None, text=l, part=None)
+        d = dict(bar=None, beat=None, sec=None, span=None, text=l, part=None, brk=brk and bool(out))
         if m:
             if m[1]:
                 d["sec"] = int(m[1]) * 60 + float(m[2])
@@ -75,16 +77,16 @@ def parse(text):
             d["span"] = int(m[7]) if m[7] else None
             d["text"] = m[8].strip()
         if d["text"]:
-            d["part"], sec = sec, None
+            d["part"], sec, brk = sec, None, False
             out.append(d)
     return out
 
 
 def syllables(text):
-    """-> [(표기, 낱말 첫 음절?, 낱말 끝 음절?, 늘임 횟수)], 주의할 점"""
+    """-> [(표기, 낱말 첫 음절?, 낱말 끝 음절?, 늘임 횟수)], 주의할 점. 쉼표·마침표 앞 음절은 반 번 더 늘인다(숨 쉴 자리)"""
     out, warn = [], []
     for w in text.split():
-        hold = w.count("~")
+        hold = w.count("~") + (.5 if re.search(r"[,.!?…]$", w.rstrip("~")) else 0)
         w = re.sub(r"[^0-9A-Za-z가-힣']", "", w)
         if not w:
             if hold and out:

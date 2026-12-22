@@ -49,6 +49,12 @@ class DraftRequest(BaseModel):
     seed: int = 0
 
 
+class PlaceRequest(BaseModel):
+    name: str
+    lyrics: str
+    fresh: bool = False                 # 적힌 위치를 모두 지우고 처음부터
+
+
 class NotesRequest(BaseModel):
     name: str
     lyrics: Optional[str] = None
@@ -105,13 +111,22 @@ class ScoreRequest(BaseModel):
     backing: bool = True
 
 
+# Flash가 스스로 쓰는 계획에는 솔로와 리드 선율이 자주 들어가 노래와 겹친다. 그 자리에 이 글을 넣는다
+UNDER_VOCAL = (
+    "An instrumental accompaniment arranged to sit under a singer. The chord instruments comp soft sustained chords and gentle broken-chord patterns, "
+    "the bass holds the root movement and the rhythm keeps a light steady groove. The middle register stays open for the vocal, "
+    "and the texture remains restrained and supportive from the first bar to the last."
+)
+
+
 def make_router(
     root: Path,
     resolve_audio: Callable[[Optional[str]], Optional[str]],
-    create_job: Callable[[str, str], Dict[str, Any]],
+    create_job: Callable[..., Dict[str, Any]],
     update_job: Callable[..., None],
     make_song: Optional[Callable[..., Dict[str, Any]]] = None,
     gpu: Optional[ThreadPoolExecutor] = None,
+    cancelled: Callable[[str], bool] = lambda job_id: False,
 ) -> APIRouter:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -258,6 +273,7 @@ def make_router(
             "key": V.key_label(a, 0, a["bars"]), "unsure": a.get("conf", 1) < 0.2, "alt_shift": a.get("alt_shift", 0), "alt_bpm": a.get("alt_bpm") or [],
             "wav": url(d, Path(a["wav"])) if a.get("wav") and os.path.isfile(a["wav"]) else None,
             "wav_name": os.path.basename(a["wav"]) if a.get("wav") else None,
+            "orig": V.orig_at(a),           # 원래 반주(또는 Flash 노래) 파일을 그대로 놓을 자리
             "sections": [{"from": s + 1, "to": e, "sec": round(a["grid"][min(s * a["per"], len(a["grid"]) - 1)], 2), "key": V.key_label(a, s, e),
                           "level": "크게" if l > top - 3 else "보통" if l > top - 12 else "작게"} for s, e, l in a["sections"]],
         }
@@ -271,16 +287,11 @@ def make_router(
     def script(d: Path) -> List[str]:
         return [r["text"] for r in V.L.parse(meta(d).get("lyrics") or "")]
 
-    def sync_lyrics(d: Path) -> None:
-        """줄을 고치면 왼쪽 가사에도 옮겨 적는다. 다음에 안을 새로 만들 때 고친 내용이 사라지지 않게"""
-        names = {"verse": "절", "pre-chorus": "후렴 앞", "chorus": "후렴", "post-chorus": "후렴 뒤", "bridge": "브리지", "interlude": "간주", "outro": "끝", "intro": "전주"}
-        S, _ = V._open(str(d / d.name))
-        out = []
-        for l in S["lines"]:
-            if l.get("part"):
-                out.append(("\n" if out else "") + f"# {names.get(l['part'], l['part'])}")
-            out.append(f"[{l['bar']}{'.' + str(l['beat'] + 1) if l['beat'] else ''}] {l['text']}")
-        put_meta(d, lyrics="\n".join(out))
+    def sync_lyrics(d: Path, stem: str = "") -> None:
+        """줄을 고치거나 자동으로 놓으면 왼쪽 가사에도 위치를 옮겨 적는다. 다음에 안을 새로 만들 때 바뀐 내용이 사라지지 않게.
+        위치는 묶음 첫 줄과 앞 줄에 그냥 이어지지 않는 줄에만 적힌다(voxdraft.lyrics_text)"""
+        S, a = V._open(str(d / (stem or d.name)))
+        put_meta(d, lyrics=V.lyrics_text(a, S["lines"]))
 
     def follow(d: Path, fn: Callable[[], str]) -> str:
         """초안을 바꾸고, 왼쪽 가사가 초안과 같은 상태였으면 가사도 맞춘다"""
@@ -310,8 +321,8 @@ def make_router(
             notes, _ = V._write(a, S, stem, (d / f"{Path(stem).name}.mid").exists())
             V._listen(a, notes, stem)
 
-    def add_backing(d: Path, f: Path, label: str, **info: Any) -> str:
-        """악보대로 만든 반주를 마디에 맞춰 더한다"""
+    def add_backing(d: Path, f: Path, label: str, abc: str, **info: Any) -> str:
+        """악보(abc)대로 만든 반주를 마디에 맞춰 더한다"""
         m, fa = meta(d), d / f"{d.name}.analysis.json"
         a = V._near(str(fa))
         rows = list(m.get("backings") or [])
@@ -320,7 +331,7 @@ def make_router(
         if not rows and src:
             V._keep(str(d / BACK / "orig.json"), a)
             rows.append({"id": "orig", "label": "원래 반주", "file": src, "opts": m.get("opts") or {}})
-        n, same = V.fit_backing(a, str(f))
+        n, same = V.fit_backing(a, str(f), abc)
         bid = f"f{1 + max([int(x['id'][1:]) for x in rows if x['id'] != 'orig'] or [0])}"
         V._keep(str(d / BACK / f"{bid}.json"), n)
         rows.append({"id": bid, "label": label, "file": f.name, "opts": {"bpm": a["bpm"], "per": a["per"], "shift": 0}, "match": round(same * 100), **info})
@@ -449,6 +460,26 @@ def make_router(
         put_meta(d, **{k: v for k, v in (("lyrics", req.lyrics), ("range", req.range)) if v is not None})
         return {"ok": True}
 
+    @api.post("/place")
+    def place(req: PlaceRequest) -> Dict[str, Any]:
+        """초안을 만들기 전에 가사의 빈 위치를 곡의 구간에 맞춰 채워 보여 준다. 적힌 위치는 그대로 둔다(fresh면 처음부터)"""
+        d = folder(req.name)
+        src = meta(d).get("source") or {}
+        if not src.get("file"):
+            raise HTTPException(status_code=400, detail="반주가 있는 작업에서만 위치를 자동으로 놓을 수 있습니다.")
+
+        def work() -> Dict[str, Any]:
+            o = meta(d).get("opts") or {}
+            filled = req.fresh or V.needs_place(req.lyrics)
+            text, warns = req.lyrics, []
+            if filled:
+                text, warns = V.tool_place(str(d / ORIG / src["file"]), req.lyrics, bpm=o.get("bpm"), beats_per_bar=o.get("per", 4),
+                                           downbeat_shift=o.get("shift", 0), out_dir=str(d), name=req.name, fresh=req.fresh)
+            put_meta(d, lyrics=text)                    # 놓을 것이 없어도 화면의 가사를 저장해 둔다
+            return dict(describe(req.name), filled=filled, placed=warns)
+
+        return run("vox", f"가사 위치: {req.name}", "곡의 구간에 맞춰 가사를 놓는 중...", work)
+
     @api.post("/draft")
     def make_draft(req: DraftRequest) -> Dict[str, Any]:
         d = folder(req.name)
@@ -476,6 +507,8 @@ def make_router(
                                 beats_per_bar=o.get("per", 4), downbeat_shift=o.get("shift", 0), out_dir=str(d), name=req.name)
             remember(d)
             drop_chosen(d)
+            if V.needs_place(req.lyrics):
+                sync_lyrics(d, f"{req.name}_A")         # 자동으로 놓은 위치를 가사에 적어 두어 고칠 수 있게
             put_meta(d, warnings=warned(text))
             return describe(req.name)
 
@@ -556,7 +589,7 @@ def make_router(
             if req.line > len(S["lines"]) or not S["lines"][req.line - 1]["notes"]:
                 raise V.A.UserError("이 줄에는 음표가 없습니다.")
             l = S["lines"][req.line - 1]
-            h = hashlib.sha1(json.dumps([a["bpm"], a.get("key"), l["notes"]]).encode()).hexdigest()[:12]
+            h = hashlib.sha1(json.dumps([V.V.REV, a["bpm"], a.get("key"), l["notes"]]).encode()).hexdigest()[:12]
             q = d / LISTEN
             q.mkdir(exist_ok=True)
             hit = [f for f in q.glob(f"{h}.*")]
@@ -630,7 +663,7 @@ def make_router(
             try:
                 shutil.copy2(abc, f)
                 shutil.copy2(path, g)
-                text = V.tool_import(str(f), name=name, out_dir=str(d), lyrics=req.lyrics if V.L.parse(req.lyrics) else None)
+                text = V.tool_import(str(f), name=name, out_dir=str(d), lyrics=req.lyrics if V.L.parse(req.lyrics) else None, song=str(g))
             except Exception:
                 shutil.rmtree(d, ignore_errors=True)
                 raise
@@ -650,7 +683,7 @@ def make_router(
         cap = req.caption.strip().rstrip(",.")
         if not cap:
             raise HTTPException(status_code=400, detail="어떤 반주인지 설명을 적어 주세요.")
-        job = create_job("vox", f"반주 만들기: {req.name}")
+        job = create_job("vox", f"반주 만들기: {req.name}", can_cancel=True)
 
         def write() -> tuple:
             src = (meta(d).get("source") or {}).get("score")
@@ -661,6 +694,9 @@ def make_router(
                 t = (d / ORIG / src).read_text(encoding="utf-8-sig", errors="replace")
                 if V.score.read(t)["chords"] and re.search(r"^V:\s*Ins", t, re.M):
                     abc = V.score.mute(t)
+                    bpm = V._load(str(d / f"{req.name}.analysis.json")).get("bpm")
+                    if bpm:                                  # 악보에 적힌 BPM 대신 초안(실제 노래)의 BPM
+                        abc = re.sub(r"^Q:.*$", f"Q:1/4={bpm}", abc, count=1, flags=re.M)
             return abc, sec
 
         def _run() -> None:
@@ -668,7 +704,8 @@ def make_router(
                 update_job(job["id"], status="running", progress=0.02, stage="반주용 악보를 쓰는 중...")
                 abc, sec = worker.submit(write).result(timeout=120)
                 f = d / ORIG / f"flash_{time.strftime('%Y%m%d_%H%M%S')}.flac"
-                r = make_song(f, lambda p, s: update_job(job["id"], progress=p * 0.92, stage=s), caption=f"{cap}, instrumental, no vocals",
+                r = make_song(f, lambda p, s: update_job(job["id"], progress=p * 0.92, stage=s), lambda: cancelled(job["id"]), caption=f"{cap}, instrumental, no vocals",
+                              plan_caption=f"{cap[:1500]}. {UNDER_VOCAL}", plan_caption_prompt=True,
                               score=abc, duration=sec, seed=req.seed if req.seed is not None and req.seed >= 0 else None)
                 f = Path(r["path"])                         # 형식이 바뀌어 저장될 수 있다
                 f.with_suffix(".abc").unlink(missing_ok=True)
@@ -676,7 +713,7 @@ def make_router(
 
                 def finish() -> Dict[str, Any]:
                     n = sum(x["id"] != "orig" for x in meta(d).get("backings") or []) + 1
-                    bid = add_backing(d, f, f"Flash 반주 {n}", caption=cap, seed=r.get("seed"))
+                    bid = add_backing(d, f, f"Flash 반주 {n}", abc, caption=cap, seed=r.get("seed"))
                     use_backing(d, bid)
                     same = next(x["match"] for x in meta(d)["backings"] if x["id"] == bid)
                     put_meta(d, caption=cap, warnings=[f"반주의 화음이 악보와 {same}%만 비슷합니다. 들어 보고 어긋나면 다시 만들어 주세요"] if same < 70 else [])

@@ -4,6 +4,7 @@ import numpy as np
 from scipy.io import wavfile
 
 HARM = (1, .42, .26, .12, .07, .04)
+REV = 2          # 만드는 방식이 바뀌면 올린다. 줄마다 듣기 캐시 이름에 들어가 예전 파일을 다시 쓰지 않게 한다
 
 
 def lead(notes, bpm, sr, length):
@@ -31,7 +32,9 @@ def lead(notes, bpm, sr, length):
 
 
 def _mp3(path, pcm, sr):
-    """soundfile로 mp3 저장. 안 되면 False"""
+    """soundfile로 mp3 저장. 안 되면 False.
+    libsndfile 1.2는 정수(int16)를 mp3로 쓰면 소리를 크게 일그러뜨린다(0.5 사인파가 1.14로 솟고 지지직거림). 그래서 -1~1 실수로 쓴다"""
+    pcm = pcm.astype(np.float32) / 32768 if pcm.dtype.kind in "iu" else pcm.astype(np.float32)
     try:
         import soundfile
         with soundfile.SoundFile(path, "w", sr, pcm.shape[1], format="MP3", subtype="MPEG_LAYER_III", bitrate_mode="CONSTANT", compression_level=.55) as f:
@@ -72,9 +75,9 @@ def render(notes, bpm, per, wav, out, first=None, last=None, skip=4):
     rv = np.sqrt((v[on] ** 2).mean()) if on.any() else 1
     g = max(rb * .62, .05) * 1.25 / rv
     y = bk * .62 + (v * g)[:, None]
-    y = y * min(1, .95 / (np.abs(y).max() + 1e-9))
+    y = y * (.89 / (np.abs(y).max() + 1e-9))                   # 크기를 맞추되, mp3는 풀면 봉우리가 조금 솟으므로 1dB 여유
     pcm = (y * 32767).astype(np.int16)
-    if _mp3(out + ".mp3", pcm, sr):
+    if _mp3(out + ".mp3", y, sr):
         return out + ".mp3", len(y) / sr, len(seg) - 1
     ff = shutil.which("ffmpeg")
     if ff:

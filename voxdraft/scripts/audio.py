@@ -347,8 +347,20 @@ def analyze(x, bpm=None, per=4, shift=0):
                 grid=grid, harmony=H, level=np.array(E)), C, B, t
 
 
-def follow(x, bpm, per, bars, H):
-    """악보(bpm, 반 마디 화음 H)대로 만든 소리에서 악보의 각 박이 몇 초인지 찾는다.
+def tempo_near(x, near, width=.06):
+    """near BPM 가까이에서 실제 빠르기(소수). 박 위치에 곧은 줄을 맞춰 구한다"""
+    mono = resample_poly(x.mean(1), 1, SR // LR).astype(np.float32)
+    e, T, fps = onset_env(mono)
+    b, _ = tempo(e, fps, near * (1 - width), near * (1 + width))
+    beats = T[track(e, fps, b)]
+    if len(beats) < 16:
+        return b
+    k = slice(len(beats) // 10, len(beats) - len(beats) // 10)      # 처음과 끝은 조용해서 흔들리기 쉽다
+    return float(60 / np.polyfit(np.arange(len(beats))[k], beats[k], 1)[0])
+
+
+def follow(x, bpm, per, bars, H, notes=()):
+    """악보(bpm, 반 마디 화음 H)대로 만든 소리에서 악보의 각 박이 몇 초인지 찾는다. notes(악보의 음표, 박 단위)를 주면 시작점을 그 음들로 확인한다.
     반환: grid(첫 값이 1마디 첫 박), 화음이 악보와 두 음 이상 겹치는 비율, 빠르기 범위"""
     mono = resample_poly(x.mean(1), 1, SR // LR).astype(np.float32)
     e, T, fps = onset_env(mono)
@@ -387,11 +399,55 @@ def follow(x, bpm, per, bars, H):
         if best is None or s > best[0]:
             best = (s, k)
     grid = g[best[1]:best[1] + bars * per + 8]
+    s = heard_shift(x, notes, grid, per)
+    if s:
+        grid = along(g, np.arange(bars * per + 8) + best[1] + s)
     ed = np.interp(np.arange(0, bars * per + .1, per / 2), np.arange(len(grid)), grid)
     end = len(mono) / LR
     hit = [len(set(a) & set(b["tones"])) > 1 for a, b, s in zip(triads(C, B, t, ed), H, ed) if a and s < end]
     v = 60 / np.array([d.mean() for d in np.array_split(np.diff(beats), max(1, len(beats) // 16))])
     return grid, float(np.mean(hit)) if hit else 0., [round(float(v.min()), 1), round(float(v.max()), 1)]
+
+
+def along(grid, beats):
+    """박 번호(소수, 음수도 됨) -> 초. 격자 밖은 양 끝의 빠르기로 잇는다"""
+    g, b = np.asarray(grid, float), np.asarray(beats, float)
+    n = len(g) - 1
+    k = min(16, n)
+    y = np.interp(b, np.arange(n + 1), g)
+    y = np.where(b < 0, g[0] + b * (g[k] - g[0]) / k, y)
+    return np.where(b > n, g[-1] + (b - n) * (g[-1] - g[-1 - k]) / k, y)
+
+
+def heard_shift(x, notes, grid, per):
+    """악보의 음표 [(시작 박, 끝 박, 음)]가 실제로 들리는 자리가 격자에서 몇 박 밀려 있는지. 뚜렷하지 않으면 0.
+    화음은 마디 안에서 잘 안 바뀌어 follow()가 반 마디를 헷갈릴 때가 있다. 음이 시작될 때 그 높이의 세기가 커지는 자리를 찾는다"""
+    if len(notes) < 12:
+        return 0
+    mono = resample_poly(x.mean(1), 1, SR // LR).astype(np.float32)
+    f, t, Z = stft(mono, LR, nperseg=2048, noverlap=2048 - 220, boundary=None, padded=False)
+    M = np.log1p(200 * np.abs(Z))
+    M -= np.median(M, 0)
+
+    def row(k):
+        return M[[int(round(440 * 2 ** ((k - 69) / 12) * h / f[1])) for h in (1, 2, 3, 4)]].mean(0)
+    R = {}
+    for k in {n[2] for n in notes}:
+        R[k] = np.concatenate([[0], np.cumsum(row(k) - (row(k - 2) + row(k + 2)) / 2)])   # 옆 음보다 센 만큼. 누적합
+
+    def score(s):
+        v = []
+        for a, _, k in notes:
+            q = float(along(grid, a + s))
+            if .2 < q < t[-1] - .2:
+                i = np.searchsorted(t, [q - .14, q - .02, q + .02, q + .14])
+                c = R[k][i]
+                v.append((c[3] - c[2]) / (i[3] - i[2]) - (c[1] - c[0]) / (i[1] - i[0]))
+        return float(np.mean(v)) if len(v) > .6 * len(notes) else -9.
+    S = {s: max(score(s + d) for d in (-.06, 0, .06)) for s in range(-2 * per, 2 * per + 1)}
+    b = max(S, key=S.get)
+    rest = np.array([v for s, v in S.items() if s != b and v > -9])
+    return b if b and S[b] > rest.mean() + 3 * rest.std() and S[b] > 1.3 * max(rest.max(), 0) else 0
 
 
 def sections(A, C, t):

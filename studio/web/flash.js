@@ -69,8 +69,23 @@ async function flashGenerate() {
     batch_size: simple ? 1 : parseInt($("meta-batch").value, 10) || 1, seed: simple ? -1 : parseInt($("adv-seed").value, 10), use_random_seed: simple || $("adv-random-seed").checked,
   };
   if (!Number.isFinite(body.seed)) body.seed = -1;
+  await flashMake("/api/generate", body);
+}
+
+/** 재생 위치까지는 두고 그 뒤를 새로 만든다 */
+async function flashRetake() {
+  const track = state.activeTrack;
+  if (!track?.flash_id || document.body.classList.contains("busy")) return;
+  const at = Math.floor(audioEl.currentTime * 10) / 10;
+  if (at < 3) return showToast("그대로 둘 부분이 끝나는 곳으로 재생 위치를 옮긴 뒤 눌러 주세요.", "info", 6000);
+  audioEl.pause();
+  if (!confirm(`${fmtTime(at)}까지는 그대로 두고 그 뒤를 새로 만들까요?\n멜로디와 가사는 같고 연주와 목소리가 달라집니다. 원래 곡도 그대로 남습니다.`)) return;
+  if (await flashEnsure()) await flashMake("/api/retake", { track_id: track.id, seconds: at });
+}
+
+async function flashMake(path, body) {
   try {
-    const { job_id } = await apiFetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const { job_id } = await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const res = await pollJob(job_id);
     const id = res?.tracks?.[0]?.id;
     await loadTracks();
@@ -79,7 +94,7 @@ async function flashGenerate() {
     showToast(`곡을 만들었습니다 (${res.elapsed}초).`, "success");
     (res.notes || []).forEach((n) => showToast(n, "info", 14000));
   } catch (err) {
-    showToast(err.message, "error", 9000);
+    showToast(err.message, err.cancelled ? "info" : "error", 9000);
     loadTracks(); // 여러 곡 중 먼저 끝난 곡은 남아 있다
   } finally {
     flashRefresh();

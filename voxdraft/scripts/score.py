@@ -311,6 +311,8 @@ def fit_line(N, syl):
         if s:
             j += 1
             out.append(x + [syl[j][0]])
+        elif out[-1][2] == x[2] and out[-1][1] == x[0]:         # 같은 높이로 끄는 음은 하나로 합친다(짧게 끊기지 않게)
+            out[-1][1] = x[1]
         else:
             head, tail = _vowel(out[-1][3])
             if L.HAN.match(tail):

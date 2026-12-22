@@ -197,6 +197,7 @@ function setBusy(busy, stage = "", progress = 0) {
 
   const box = $("job-progress-box");
   box.classList.toggle("hidden", !busy);
+  if (!busy) $("btn-job-cancel").classList.add("hidden");
   if (busy) {
     $("job-stage-text").textContent = stage || "작업 진행 중...";
     const pct = Math.round((progress || 0) * 100);
@@ -213,7 +214,8 @@ async function pollJob(jobId) {
     const timer = setInterval(async () => {
       try {
         const job = await apiFetch(`/api/jobs/${jobId}`);
-        setBusy(true, job.stage, job.progress);
+        setBusy(true, job.cancel ? "멈추는 중..." : job.stage, job.progress);
+        $("btn-job-cancel").classList.toggle("hidden", !job.can_cancel || job.cancel);
         if (job.status === "completed") {
           clearInterval(timer);
           state.activeJobId = null;
@@ -223,7 +225,7 @@ async function pollJob(jobId) {
           clearInterval(timer);
           state.activeJobId = null;
           setBusy(false);
-          reject(new Error(job.error || "작업이 실패했습니다."));
+          reject(Object.assign(new Error(job.error || "작업이 실패했습니다."), { cancelled: job.cancel }));
         }
       } catch (err) {
         clearInterval(timer);
@@ -333,6 +335,7 @@ async function selectTrack(track, autoPlay = false) {
 
   $("btn-stage-reuse").disabled = false;
   $("btn-stage-vox").disabled = false;
+  $("btn-stage-retake").disabled = !track.flash_id;
   vox.playing = "";
   const dl = $("btn-stage-download");
   dl.href = track.audio_url;
@@ -467,6 +470,11 @@ function bindEvents() {
   });
 
   // Stage quick actions
+  $("btn-stage-retake").addEventListener("click", flashRetake);
+  $("btn-job-cancel").addEventListener("click", () => {
+    $("btn-job-cancel").classList.add("hidden");
+    apiFetch(`/api/jobs/${state.activeJobId}/cancel`, { method: "POST" }).catch((err) => showToast(err.message, "error"));
+  });
   $("btn-stage-reuse").addEventListener("click", () => state.activeTrack && applyTrackParams(state.activeTrack));
 
   // Audio player controls

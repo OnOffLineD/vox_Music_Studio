@@ -108,10 +108,11 @@
                   </div>
                 </div>
                 <div class="vox-row">
-                  <button type="button" class="btn btn-sm btn-accent vox-act" id="vox-tap-start" style="width:auto">들으면서 위치 찍기</button>
+                  <button type="button" class="btn btn-sm btn-accent vox-act" id="vox-auto" style="width:auto" title="위치가 없는 묶음을 곡의 구간(전주, 절, 후렴)에 맞춰 놓습니다. 적어 둔 위치는 그대로 둡니다">자동으로 놓기</button>
+                  <button type="button" class="btn btn-sm btn-secondary vox-act" id="vox-tap-start" style="width:auto">들으면서 위치 찍기</button>
                   <button type="button" class="btn btn-sm btn-secondary vox-act" id="vox-insert" title="커서가 있는 줄에 지금 재생 위치를 넣습니다">지금 위치 넣기</button>
                 </div>
-                <textarea id="vox-lyrics" rows="10" spellcheck="false" placeholder="한 줄에 한 소절씩 적어 주세요&#10;&#10;# 절&#10;[9] 아홉째 마디에 시작하는 줄&#10;[11] 열한째 마디에 시작하는 줄&#10;&#10;# 후렴&#10;위치가 없으면 앞 줄에 이어집니다"></textarea>
+                <textarea id="vox-lyrics" rows="10" spellcheck="false" placeholder="한 줄에 한 소절씩, 묶음 사이는 빈 줄로&#10;위치를 비워 두면 곡에 맞춰 자동으로 놓습니다&#10;&#10;# 절&#10;[9] 아홉째 마디에서 시작하는 줄&#10;위치가 없는 줄은 앞 줄에 이어집니다&#10;&#10;# 후렴&#10;이 묶음처럼 위치가 없으면 알맞은 곳에 놓입니다"></textarea>
                 <div class="lyric-tags">
                   <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="절">절</button>
                   <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="후렴 앞">후렴 앞</button>
@@ -310,6 +311,7 @@
             <div class="job-progress-head">
               <span id="job-stage-text">준비 중...</span>
               <span id="job-percent-text">0%</span>
+              <button type="button" class="btn btn-xs btn-secondary hidden" id="btn-job-cancel">■ 멈추기</button>
             </div>
             <div class="progress-track">
               <div class="progress-bar" id="job-progress-bar"></div>
@@ -336,6 +338,7 @@
             </div>
             <div class="stage-quick-actions" id="stage-actions">
               <button class="btn btn-xs btn-secondary" id="btn-stage-reuse" disabled>↻ 설정 불러오기</button>
+              <button class="btn btn-xs btn-secondary" id="btn-stage-retake" title="재생 위치까지는 그대로 두고 그 뒤를 새로 만듭니다. 원래 곡도 남습니다" disabled>✂ 여기부터 새로</button>
               <button class="btn btn-xs btn-accent" id="btn-stage-vox" style="width:auto" disabled>🎤 이 곡에 보컬</button>
               <a class="btn btn-xs btn-secondary disabled" id="btn-stage-download" download>⬇ 다운로드</a>
             </div>

@@ -26,9 +26,9 @@ async function voxRun(path, body, done) {
     const res = await pollJob(job_id);
     voxShow(res);
     if (done) showToast(done, "success");
-    return true;
+    return res || true;
   } catch (err) {
-    showToast(err.message, "error", 7000);
+    showToast(err.message, err.cancelled ? "info" : "error", 7000);
     return false;
   }
 }
@@ -63,7 +63,7 @@ async function voxPlay(key, url, title, sub, from = 0, auto = true) {
     return;
   }
   state.activeTrack = null;
-  ["btn-stage-reuse", "btn-stage-vox"].forEach((id) => ($(id).disabled = true));
+  ["btn-stage-reuse", "btn-stage-retake", "btn-stage-vox"].forEach((id) => ($(id).disabled = true));
   $("btn-stage-download").classList.add("disabled");
   $("stage-title").textContent = title;
   $("stage-caption").textContent = sub;
@@ -252,6 +252,21 @@ function voxSave() {
 
 const voxRange = () => ($("vox-range").value === "custom" ? $("vox-range-custom").value.trim() : $("vox-range").value);
 
+/** 위치가 없는 묶음을 곡의 구간에 맞춰 놓는다. 놓을 것이 없으면 처음부터 다시 놓을지 묻는다 */
+async function voxPlace() {
+  if (vox.tap) voxTapEnd(true);
+  if (!vox.p) return showToast("먼저 반주를 골라 주세요.", "error");
+  const lyrics = $("vox-lyrics").value;
+  if (!lyrics.trim()) return showToast("가사를 먼저 적어 주세요.", "error");
+  clearTimeout(vox.saveTimer); // 늦게 도는 자동 저장이 놓은 위치를 덮지 않게(서버가 대신 저장한다)
+  let res = await voxRun("place", { name: vox.p.name, lyrics, fresh: false });
+  if (res && !res.filled) {
+    if (!confirm("모든 묶음에 위치가 있습니다.\n적힌 위치를 모두 지우고 곡의 구간에 맞춰 처음부터 다시 놓을까요?")) return;
+    res = await voxRun("place", { name: vox.p.name, lyrics, fresh: true });
+  }
+  if (res?.filled) showToast([...(res.placed || []), "위치를 바꾸려면 묶음 첫 줄의 [마디]만 고치세요. 지우면 다시 자동으로 놓입니다."].join(" · "), "success", 12000);
+}
+
 async function voxDraft() {
   if (vox.tap) voxTapEnd(true);
   if (!vox.p) return showToast("먼저 반주를 골라 주세요.", "error");
@@ -317,6 +332,7 @@ function voxLeft() {
   const can = Boolean(p.source_url);
   if (state.mode === "vox") $("btn-generate").textContent = p.source?.score ? "🎤 악보에 가사 붙이기" : "🎤 세 가지 안 만들기";
   ["vox-tap-start", "vox-insert", "vox-reanalyze"].forEach((id) => ($(id).disabled = !can));
+  $("vox-auto").disabled = !can || Boolean(p.source?.score); // 악보에서 온 노래는 위치가 악보에 있다
   if (!a) return;
   const drift = a.bpm_range && a.bpm_range[1] - a.bpm_range[0] > 3 ? ` <span>(원래 ${Math.round(a.bpm_range[0])}~${Math.round(a.bpm_range[1])}, 일정하게 폈습니다)</span>` : "";
   $("vox-facts").innerHTML = `${a.bpm} BPM${drift} · ${a.per}/4 · ${escapeHtml(a.key)} · ${a.bars}마디`;
@@ -371,7 +387,7 @@ function voxEmpty() {
   $("vox-foot").classList.add("hidden");
   $("vox-body").innerHTML = `<div class="vox-empty"><strong>${p ? "이제 가사를 넣을 차례입니다" : "반주와 가사로 VOX Factory 초안을 만듭니다"}</strong><ol>
     <li>${p ? "반주를 분석했습니다." : "왼쪽에서 반주를 고릅니다. 라이브러리의 연주곡이나 내 파일을 쓸 수 있습니다."}</li>
-    <li>가사를 한 줄에 한 소절씩 적고, <strong>들으면서 위치 찍기</strong>로 노래가 시작될 곳을 알려줍니다.</li>
+    <li>가사를 한 줄에 한 소절씩 적고, 절과 후렴 사이는 빈 줄로 나눕니다. 위치는 비워 두면 곡의 구간에 맞춰 자동으로 놓습니다. <strong>자동으로 놓기</strong>로 미리 보고 고칠 수 있고, 직접 정하려면 <strong>들으면서 위치 찍기</strong>를 씁니다.</li>
     <li><strong>세 가지 안 만들기</strong>를 누르고 줄마다 마음에 드는 멜로디를 고릅니다.</li>
     <li>완성된 파일을 VOX Factory에 올려 목소리를 입힙니다.</li></ol></div>`;
 }
@@ -425,7 +441,8 @@ function voxEditor() {
   $("vox-foot").innerHTML = `${multi ? `<label class="toggle-chip"><input type="checkbox" id="vox-same" ${vox.same === false ? "" : "checked"}><span>가사가 같은 줄(후렴)도 같이 바꾸기</span></label>` : "<span></span>"}
     <div class="vox-row" style="gap:18px"><details class="vox-help" name="vox-help"><summary>VOX Factory에서 할 일</summary><div class="vox-pop"><ol>
       <li><strong>노래 파일</strong>을 업로드로 엽니다.</li>
-      <li><strong>반주 (${p.analysis.bpm}bpm.wav)</strong>를 끌어다 놓고 1마디에 맞춥니다. 박자를 일정하게 편 파일이라 원래 반주로는 어긋납니다.</li>
+      <li>${p.analysis.wav ? `<strong>반주 (${p.analysis.bpm}bpm.wav)</strong>를 끌어다 놓고 1마디에 맞춥니다. ` : ""}${voxOrigHint(p)}</li>
+      <li>MIDI로 넣을 때는 VOX Factory의 BPM을 먼저 <strong>${p.analysis.bpm}</strong>에 맞춥니다. 노래 파일(.ufdata)에는 BPM이 들어 있습니다.</li>
       <li>보컬을 고르고 억양을 한국어로 바꾼 뒤 <strong>불러줘</strong>를 누릅니다.</li>
       <li>거기서 고친 내용을 여기서 이어 고치려면 MIDI로 추출해 <button type="button" class="btn btn-xs btn-secondary vox-act" id="vox-merge">이 초안에 합치기</button></li></ol></div></details>
     <details class="vox-help" name="vox-help"><summary>Flash로 반주 만들기</summary><div class="vox-pop">이 초안의 화음과 마디를 그대로 따르는 새 반주를 만듭니다. 멜로디는 바뀌지 않습니다.
@@ -433,6 +450,19 @@ function voxEditor() {
       <div class="vox-row" style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary vox-act" id="vox-back-make">반주 만들기</button>
       <button type="button" class="btn btn-xs btn-ghost" data-score="1">반주용 악보 받기</button><button type="button" class="btn btn-xs btn-ghost" data-score="0">노래 악보 받기</button></div><div id="vox-score"></div>
       ${p.backings.length ? `<div class="vox-backings">${p.backings.map((b) => `<div class="vox-backing ${b.id === (p.backing || "orig") ? "on" : ""}"><span>${escapeHtml(b.label)}<small>${b.match === undefined ? "" : `화음 ${b.match}% 일치`}</small></span>${b.id === (p.backing || "orig") ? "쓰는 중" : `<button type="button" class="btn btn-xs btn-secondary vox-act" data-backing="${b.id}">이걸로</button>`}</div>`).join("")}</div>` : ""}</div></details></div>`;
+}
+
+/** 원래 반주(또는 Flash 노래) 파일을 그대로 쓸 때 놓을 자리 */
+function voxOrigHint(p) {
+  const o = p.analysis?.orig;
+  const what = p.source?.song ? "Flash 노래(또는 거기서 뽑은 반주)" : "원래 반주 파일";
+  const [eun, eul] = p.source?.song ? ["는", "를"] : ["은", "을"];
+  if (!o) return p.analysis?.wav ? "박자를 일정하게 편 파일이라 원래 반주로는 어긋납니다." : "";
+  if (o.cut) return `${what}${eun} 앞 ${o.cut}초를 잘라야 맞으니 위 파일을 쓰세요.`;
+  const beat = Math.round(o.beat * 4) / 4;
+  const drift = o.drift ? ` 빠르기가 조금 흔들리는 곡이라 최대 ${o.drift}초쯤 어긋나는 곳이 있습니다.` : "";
+  if (o.bar === 1 && beat === 1) return `${what}도 그대로 1마디에 놓으면 맞습니다.${drift}`;
+  return `${what}${eul} 그대로 쓰려면 <strong>${o.bar}마디 ${beat}박</strong>(${o.sec}초)에 놓아야 맞습니다. 곡이 마디 중간에서 시작하기 때문입니다.${drift}`;
 }
 
 const voxLineForm = (l) => `<form class="vox-editor" data-n="${l.n}"><label>가사<input type="text" name="text" value="${escapeHtml(l.text)}"></label>
@@ -499,6 +529,7 @@ function voxEnter(on) {
 
   // 찍기: 누르는 순간을 잡는다
   $("vox-tap-start").addEventListener("click", voxTapStart);
+  $("vox-auto").addEventListener("click", voxPlace);
   const hit = $("vox-tap-hit");
   hit.addEventListener("pointerdown", (e) => { e.preventDefault(); hit.focus(); voxTapHit(); });
   hit.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); if (!e.repeat) voxTapHit(); } });

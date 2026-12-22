@@ -502,9 +502,14 @@ textarea {
 
 .job-progress-head {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   font-size: 12px;
   color: var(--accent-2);
+}
+
+#job-stage-text {
+  flex: 1;
 }
 
 .progress-track {
