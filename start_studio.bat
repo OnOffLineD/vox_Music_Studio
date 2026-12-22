@@ -15,13 +15,13 @@ pause
 exit /b 1
 
 :ready
-if "%STUDIO_PORT%"=="" set "STUDIO_PORT=7881"
+if "%STUDIO_PORT%"=="" set "STUDIO_PORT=7880"
 set "STUDIO_URL=http://127.0.0.1:%STUDIO_PORT%"
 
 echo ============================================================
-echo   AI Music Studio - VOX test version
+echo   AI Music Studio (ACE Music V1 Flash)
 echo   URL: %STUDIO_URL%
-echo   Press Ctrl+C to stop the server.
+echo   Close this window to quit. Flash is turned off too.
 echo ============================================================
 
 if not "%STUDIO_NO_BROWSER%"=="1" start "" /min powershell -NoProfile -Command "Start-Sleep -Seconds 4; Start-Process '%STUDIO_URL%'"

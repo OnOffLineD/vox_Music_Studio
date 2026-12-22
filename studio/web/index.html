@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Music Studio · ACE-Step 1.5</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
-  <link rel="stylesheet" href="/static/vox.css?v=3" />
+  <title>AI Music Studio</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/vox.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,25 +21,17 @@
         </div>
         <div>
           <h1>AI Music Studio</h1>
-          <span class="brand-sub">Powered by ACE-Step 1.5 (DiT + 5Hz LM)</span>
+          <span class="brand-sub">ACE Music V1 Flash로 작곡, VOX Factory용 보컬 초안</span>
         </div>
       </div>
 
       <div class="topbar-status">
-        <div class="pill" id="gpu-pill" title="감지된 GPU 정보">
-          <span class="dot dot-idle" id="gpu-dot"></span>
-          <span id="gpu-label">GPU 확인 중...</span>
-        </div>
-        <div class="pill" id="engine-pill" title="ACE-Step 엔진 상태">
-          <span class="dot dot-idle" id="engine-dot"></span>
-          <span id="engine-label">엔진 미로드</span>
-        </div>
         <button type="button" class="pill pill-button" id="flash-pill" title="ACE Music V1 Flash 상태. 누르면 설정이 열립니다">
           <span class="dot dot-idle" id="flash-dot"></span>
           <span id="flash-label">Flash 확인 중...</span>
         </button>
-        <button class="btn btn-secondary btn-sm" id="btn-open-engine-modal">
-          ⚙️ 모델 / 엔진 설정
+        <button class="btn btn-secondary btn-sm" id="btn-open-flash">
+          ⚙️ Flash 설정
         </button>
       </div>
     </header>
@@ -50,10 +42,8 @@
       <section class="panel composer-panel">
         <!-- Mode Tabs -->
         <nav class="mode-tabs" role="tablist">
-          <button class="mode-tab active" data-mode="simple" role="tab">✨ 간편 작곡</button>
-          <button class="mode-tab" data-mode="custom" role="tab">🎛️ 커스텀</button>
-          <button class="mode-tab" data-mode="cover" role="tab">🔁 커버/리믹스</button>
-          <button class="mode-tab" data-mode="repaint" role="tab">✂️ 구간 재작곡</button>
+          <button class="mode-tab active" data-mode="simple" role="tab">✨ 간편 연주곡</button>
+          <button class="mode-tab" data-mode="custom" role="tab">🎛️ 노래 · 커스텀</button>
           <button class="mode-tab" data-mode="vox" role="tab">🎤 VOX 보컬</button>
         </nav>
 
@@ -65,47 +55,24 @@
               <input type="text" id="simple-title" placeholder="비워두면 설명 기반으로 자동 지정" />
             </div>
             <div class="field-group">
-              <label for="simple-query">원하는 음악을 자유롭게 설명하세요 (영어 키워드 권장)</label>
+              <label for="simple-query">어떤 연주곡인지 설명하세요 (영어 권장)</label>
               <textarea
                 id="simple-query"
                 rows="5"
                 placeholder="예: peaceful healing ambient piano and soft acoustic guitar, gentle warm nature atmosphere, slow tempo 70 bpm, minimal brass"
               ></textarea>
             </div>
-            <div class="grid-3">
+            <div class="grid-2">
               <div class="field-group compact">
-                <label for="simple-duration">길이 (초, 비우면 자동)</label>
-                <input type="number" id="simple-duration" min="10" max="600" placeholder="자동" value="45" />
+                <label for="simple-duration">길이 (초)</label>
+                <input type="number" id="simple-duration" min="10" max="600" placeholder="자동 (권장)" />
               </div>
               <div class="field-group compact">
-                <label for="simple-bpm">BPM (비우면 자동)</label>
-                <input type="number" id="simple-bpm" min="30" max="300" placeholder="예: 75" />
-              </div>
-              <div class="field-group compact">
-                <label for="simple-lang">언어</label>
-                <select id="simple-lang">
-                  <option value="ko" selected>한국어 (ko)</option>
-                  <option value="en">영어 (en)</option>
-                  <option value="ja">일본어 (ja)</option>
-                  <option value="zh">중국어 (zh)</option>
-                  <option value="unknown">자동 감지</option>
-                </select>
+                <label for="simple-bpm">BPM</label>
+                <input type="number" id="simple-bpm" min="30" max="300" placeholder="자동" />
               </div>
             </div>
-            <div class="inline-row">
-              <label class="toggle-chip">
-                <input type="checkbox" id="simple-instrumental" checked />
-                <span>연주곡 (보컬 없음)</span>
-              </label>
-            </div>
-            <div class="action-row">
-              <button class="btn btn-accent" id="btn-inspire-only">
-                🧠 AI 기획 후 커스텀 탭에서 수정하기
-              </button>
-            </div>
-            <p class="hint">
-              💡 <strong>팁:</strong> 간편 작곡에서 바로 <strong>음악 생성하기</strong>를 누르면 이전 커스텀 설정(BPM/키/가사)을 끌고 오지 않고 새 아이디어로 깨끗하게 생성합니다. 5Hz LM 0.6B는 영어 스타일 설명에서 훨씬 정확하며, 12GB VRAM에서는 상단 ⚙️ 설정에서 <strong>LM 1.7B</strong>로 올리면 이해도가 크게 높아집니다.
-            </p>
+            <p class="hint">길이를 짧게 정하면 곡이 중간에 끊길 수 있습니다. 비우면 곡에 맞게 정합니다. 가사가 있는 노래는 <strong>노래 · 커스텀</strong> 탭에서 만드세요.</p>
           </div>
 
           <!-- VOX FACTORY 보컬 초안 -->
@@ -180,93 +147,12 @@
             </div>
           </div>
 
-          <!-- SOURCE AUDIO PANEL (Cover / Repaint) -->
-          <div id="section-source-audio" class="mode-section hidden">
-            <div class="field-group">
-              <label>소스 오디오 선택 (업로드 또는 라이브러리)</label>
-              <div class="dropzone" id="src-dropzone">
-                <input type="file" id="src-file-input" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac" hidden />
-                <div class="dropzone-content" id="src-dropzone-text">
-                  <strong>오디오 파일을 드래그하거나 클릭해 업로드</strong>
-                  <span>WAV · MP3 · FLAC · M4A · OGG 지원</span>
-                </div>
-              </div>
-              <div class="source-bar hidden" id="src-active-bar">
-                <span class="source-name" id="src-active-name">선택된 오디오 없음</span>
-                <div class="source-actions">
-                  <button class="btn btn-xs btn-secondary" id="btn-analyze-src" title="5Hz LM으로 BPM, 키, 장르, 가사 자동 추출">
-                    🔍 AI 분석
-                  </button>
-                  <button class="btn btn-xs btn-ghost" id="btn-clear-src">✕</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Cover Controls -->
-            <div id="cover-controls" class="sub-card hidden">
-              <div class="slider-field">
-                <div class="slider-header">
-                  <label for="cover-strength">리믹스 구조 유지 (Remix Strength)</label>
-                  <span id="cover-strength-val">0.50</span>
-                </div>
-                <input type="range" id="cover-strength" min="0.0" max="1.0" step="0.05" value="0.50" />
-                <small>0.5 권장 · 높을수록(0.7~1.0) 원곡 구조에 충실, 낮을수록(0.1~0.4) 자유로운 편곡</small>
-              </div>
-              <div class="slider-field">
-                <div class="slider-header">
-                  <label for="cover-noise">멜로디 유지 강도 (Melody Retention)</label>
-                  <span id="cover-noise-val">0.20</span>
-                </div>
-                <input type="range" id="cover-noise" min="0.0" max="1.0" step="0.05" value="0.20" />
-                <small>SFT 모델은 0.10~0.25 권장 · 높을수록 원곡 멜로디 유지(0은 순수 스타일 변환)</small>
-              </div>
-              <p class="hint">
-                💡 커버/리믹스 모드에서는 5Hz LM이 꺼지고 아래 <strong>스타일 프롬프트</strong>가 DiT로 직행합니다. 영어 스타일 키워드를 쓰거나, 한글 입력 후 <strong>✨ AI 프롬프트 다듬기</strong>를 먼저 눌러 영문화하세요. (샘플러는 <strong>ODE</strong> 권장)
-              </p>
-            </div>
-
-            <!-- Repaint Region Selector -->
-            <div id="repaint-controls" class="sub-card hidden">
-              <div class="repaint-header">
-                <label>재작곡 구간 선택 (파형 위에서 드래그)</label>
-                <span class="badge" id="repaint-range-badge">0.0s ~ 끝</span>
-              </div>
-              <div class="mini-wave-wrap">
-                <canvas id="repaint-canvas" width="460" height="74"></canvas>
-              </div>
-              <div class="grid-2">
-                <div class="field-group compact">
-                  <label for="repaint-start">시작 (초)</label>
-                  <input type="number" id="repaint-start" min="0" step="0.5" value="0" />
-                </div>
-                <div class="field-group compact">
-                  <label for="repaint-end">종료 (초, -1=끝)</label>
-                  <input type="number" id="repaint-end" min="-1" step="0.5" value="-1" />
-                </div>
-              </div>
-              <div class="grid-2">
-                <div class="field-group compact">
-                  <label for="repaint-mode">블렌딩 모드</label>
-                  <select id="repaint-mode">
-                    <option value="conservative">보수적 (원곡 최대한 유지)</option>
-                    <option value="balanced" selected>균형 (추천)</option>
-                    <option value="aggressive">적극적 (새롭게 재구성)</option>
-                  </select>
-                </div>
-                <div class="field-group compact">
-                  <label for="repaint-xfade">파형 크로스페이드 (초)</label>
-                  <input type="number" id="repaint-xfade" min="0" max="5" step="0.1" value="0.2" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- SHARED MUSIC CREATION FIELDS (Custom / Cover / Repaint) -->
-          <div id="section-shared-fields" class="hidden">
+          <!-- 노래 · 커스텀 -->
+          <div id="section-custom" class="hidden">
             <div class="inline-row">
               <span class="hint">세부 스타일·BPM·키·가사를 직접 제어합니다</span>
               <button type="button" class="btn btn-xs btn-ghost" id="btn-reset-custom">
-                🔄 입력 초기화 (BPM/키 자동)
+                🔄 입력 초기화
               </button>
             </div>
             <div class="field-group">
@@ -275,12 +161,7 @@
             </div>
 
             <div class="field-group">
-              <div class="label-row">
-                <label for="caption-input">스타일 / 장르 / 악기 프롬프트</label>
-                <button class="btn btn-xs btn-ghost" id="btn-format-ai" title="입력한 스타일과 가사를 5Hz LM이 전문적으로 다듬어줍니다">
-                  ✨ AI 프롬프트 다듬기
-                </button>
-              </div>
+              <label for="caption-input">스타일 / 장르 / 악기 설명 (영어 권장)</label>
               <textarea
                 id="caption-input"
                 rows="3"
@@ -313,13 +194,13 @@
                 </label>
               </div>
               <div class="lyric-tags">
-                <button type="button" class="tag-btn" data-insert="[Intro]\n">[Intro]</button>
-                <button type="button" class="tag-btn" data-insert="[Verse 1]\n">[Verse]</button>
-                <button type="button" class="tag-btn" data-insert="[Pre-Chorus]\n">[Pre-Chorus]</button>
-                <button type="button" class="tag-btn" data-insert="[Chorus]\n">[Chorus]</button>
-                <button type="button" class="tag-btn" data-insert="[Bridge]\n">[Bridge]</button>
-                <button type="button" class="tag-btn" data-insert="[Drop]\n">[Drop]</button>
-                <button type="button" class="tag-btn" data-insert="[Outro]\n">[Outro]</button>
+                <button type="button" class="tag-btn" data-insert="[Intro]&#10;">[Intro]</button>
+                <button type="button" class="tag-btn" data-insert="[Verse 1]&#10;">[Verse]</button>
+                <button type="button" class="tag-btn" data-insert="[Pre-Chorus]&#10;">[Pre-Chorus]</button>
+                <button type="button" class="tag-btn" data-insert="[Chorus]&#10;">[Chorus]</button>
+                <button type="button" class="tag-btn" data-insert="[Bridge]&#10;">[Bridge]</button>
+                <button type="button" class="tag-btn" data-insert="[Drop]&#10;">[Drop]</button>
+                <button type="button" class="tag-btn" data-insert="[Outro]&#10;">[Outro]</button>
               </div>
               <textarea
                 id="lyrics-input"
@@ -331,8 +212,8 @@
             <!-- Music Metadata Grid -->
             <div class="grid-3">
               <div class="field-group compact">
-                <label for="meta-duration">길이 (초, 비우면 자동)</label>
-                <input type="number" id="meta-duration" min="10" max="600" placeholder="자동 (예: 60)" value="45" />
+                <label for="meta-duration">길이 (초)</label>
+                <input type="number" id="meta-duration" min="10" max="600" placeholder="자동 (권장)" />
               </div>
               <div class="field-group compact">
                 <label for="meta-bpm">BPM (30~300)</label>
@@ -347,7 +228,7 @@
                   <option value="zh">중국어 (zh)</option>
                   <option value="es">스페인어 (es)</option>
                   <option value="fr">프랑스어 (fr)</option>
-                  <option value="unknown">자동</option>
+                  <option value="unknown">자동 (가사로 판단)</option>
                 </select>
               </div>
             </div>
@@ -358,17 +239,29 @@
                 <select id="meta-key">
                   <option value="">자동</option>
                   <option value="C major">C major</option>
-                  <option value="A minor">A minor</option>
                   <option value="G major">G major</option>
-                  <option value="E minor">E minor</option>
                   <option value="D major">D major</option>
-                  <option value="B minor">B minor</option>
-                  <option value="F major">F major</option>
-                  <option value="D minor">D minor</option>
                   <option value="A major">A major</option>
-                  <option value="F# minor">F# minor</option>
+                  <option value="E major">E major</option>
+                  <option value="B major">B major</option>
+                  <option value="F# major">F# major</option>
+                  <option value="Db major">Db major</option>
+                  <option value="Ab major">Ab major</option>
                   <option value="Eb major">Eb major</option>
+                  <option value="Bb major">Bb major</option>
+                  <option value="F major">F major</option>
+                  <option value="A minor">A minor</option>
+                  <option value="E minor">E minor</option>
+                  <option value="B minor">B minor</option>
+                  <option value="F# minor">F# minor</option>
+                  <option value="C# minor">C# minor</option>
+                  <option value="G# minor">G# minor</option>
+                  <option value="D# minor">D# minor</option>
+                  <option value="Bb minor">Bb minor</option>
+                  <option value="F minor">F minor</option>
                   <option value="C minor">C minor</option>
+                  <option value="G minor">G minor</option>
+                  <option value="D minor">D minor</option>
                 </select>
               </div>
               <div class="field-group compact">
@@ -392,71 +285,17 @@
               </div>
             </div>
 
-            <!-- Collapsible Advanced Settings -->
             <details class="advanced-box">
-              <summary>고급 생성 파라미터 (DiT · 5Hz LM · 오디오 후처리)</summary>
+              <summary>시드 (같은 곡 다시 만들기)</summary>
               <div class="advanced-inner">
                 <div class="inline-row">
-                  <label class="toggle-chip">
-                    <input type="checkbox" id="adv-thinking" checked />
-                    <span>5Hz LM Thinking (CoT)</span>
-                  </label>
                   <label class="toggle-chip">
                     <input type="checkbox" id="adv-random-seed" checked />
                     <span>랜덤 시드</span>
                   </label>
+                  <input type="number" id="adv-seed" value="-1" aria-label="고정 시드" style="width:auto;flex:1" />
                 </div>
-
-                <div class="grid-3">
-                  <div class="field-group compact">
-                    <label for="adv-steps">추론 스텝</label>
-                    <input type="number" id="adv-steps" min="1" max="100" value="8" />
-                  </div>
-                  <div class="field-group compact">
-                    <label for="adv-cfg">CFG 스케일</label>
-                    <input type="number" id="adv-cfg" min="1" max="15" step="0.5" value="7.0" />
-                  </div>
-                  <div class="field-group compact">
-                    <label for="adv-seed">고정 시드</label>
-                    <input type="number" id="adv-seed" value="-1" />
-                  </div>
-                </div>
-
-                <div class="grid-3">
-                  <div class="field-group compact">
-                    <label for="adv-lm-temp">LM 온도</label>
-                    <input type="number" id="adv-lm-temp" min="0.1" max="2.0" step="0.05" value="0.85" />
-                  </div>
-                  <div class="field-group compact">
-                    <label for="adv-format">저장 포맷</label>
-                    <select id="adv-format">
-                      <option value="flac" selected>FLAC (무손실)</option>
-                      <option value="wav">WAV</option>
-                      <option value="mp3">MP3</option>
-                    </select>
-                  </div>
-                  <div class="field-group compact">
-                    <label for="adv-method">샘플러</label>
-                    <select id="adv-method">
-                      <option value="ode" selected>ODE (빠름/안정)</option>
-                      <option value="sde">SDE (다양성)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div class="grid-2">
-                  <div class="field-group compact">
-                    <label for="adv-shift">Timestep Shift (기본 3.0)</label>
-                    <input type="number" id="adv-shift" min="1.0" max="5.0" step="0.1" value="3.0" />
-                  </div>
-                  <div class="field-group compact">
-                    <label for="adv-fade-in">페이드 인 / 아웃 (초)</label>
-                    <div class="grid-2">
-                      <input type="number" id="adv-fade-in" min="0" max="15" step="0.5" value="0" title="페이드 인(초)" />
-                      <input type="number" id="adv-fade-out" min="0" max="15" step="0.5" value="0" title="페이드 아웃(초)" />
-                    </div>
-                  </div>
-                </div>
+                <p class="hint">랜덤을 끄면 적힌 시드를 씁니다. 같은 곡을 다시 만들려면 설정과 시드가 모두 같아야 합니다.</p>
               </div>
             </details>
           </div>
@@ -465,7 +304,7 @@
         <!-- Sticky Bottom Generate Action & Progress -->
         <div class="composer-footer">
           <div class="active-params-bar" id="active-params-bar">
-            <span id="active-params-text">길이 45초 · BPM 자동 · 키 자동</span>
+            <span id="active-params-text">길이 자동 · BPM 자동 · 키 자동</span>
           </div>
           <div class="job-progress hidden" id="job-progress-box">
             <div class="job-progress-head">
@@ -475,10 +314,6 @@
             <div class="progress-track">
               <div class="progress-bar" id="job-progress-bar"></div>
             </div>
-          </div>
-          <div class="engine-pick" id="engine-pick" role="group" aria-label="곡을 만들 엔진">
-            <button type="button" data-engine="ace-step">ACE-Step 1.5</button>
-            <button type="button" data-engine="flash">ACE Music Flash<small>악보도 함께</small></button>
           </div>
           <button class="btn btn-primary btn-lg" id="btn-generate">
             🎵 음악 생성하기
@@ -495,14 +330,12 @@
               <div class="cover-art" id="stage-cover">♪</div>
               <div class="now-playing-text">
                 <h2 id="stage-title">트랙을 선택하거나 새 음악을 생성하세요</h2>
-                <p id="stage-caption">ACE-Step 1.5 로컬 AI 스튜디오 · 최대 10분 길이, 50+ 언어 보컬, 커버·구간 재작곡 지원</p>
+                <p id="stage-caption">곡과 악보를 함께 만들고, 가사를 얹어 VOX Factory용 보컬 초안까지 이어 갑니다</p>
                 <div class="meta-badges" id="stage-badges"></div>
               </div>
             </div>
             <div class="stage-quick-actions" id="stage-actions">
               <button class="btn btn-xs btn-secondary" id="btn-stage-reuse" disabled>↻ 설정 불러오기</button>
-              <button class="btn btn-xs btn-secondary" id="btn-stage-cover" disabled>🔁 커버</button>
-              <button class="btn btn-xs btn-secondary" id="btn-stage-repaint" disabled>✂️ 재작곡</button>
               <button class="btn btn-xs btn-accent" id="btn-stage-vox" style="width:auto" disabled>🎤 이 곡에 보컬</button>
               <a class="btn btn-xs btn-secondary disabled" id="btn-stage-download" download>⬇ 다운로드</a>
             </div>
@@ -582,60 +415,14 @@
     </main>
   </div>
 
-  <!-- Engine Settings Modal -->
-  <div class="modal-backdrop hidden" id="engine-modal">
+  <!-- Flash 설정 -->
+  <div class="modal-backdrop hidden" id="flash-modal">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>⚙️ ACE-Step 1.5 엔진 & 모델 설정</h3>
-        <button class="icon-btn" id="btn-close-engine-modal">✕</button>
-      </div>
-      <div class="modal-body ace-step-none"><p class="hint">이 PC에는 ACE-Step이 없어 ACE Music Flash로만 곡을 만들 수 있습니다. VOX 보컬 탭은 그대로 쓸 수 있습니다.</p></div>
-      <div class="modal-body ace-step-only">
-        <div class="gpu-summary" id="modal-gpu-summary">GPU 정보 불러오는 중...</div>
-
-        <div class="field-group">
-          <label for="cfg-dit-model">DiT 오디오 생성 모델</label>
-          <select id="cfg-dit-model"></select>
-        </div>
-
-        <div class="inline-row">
-          <label class="toggle-chip">
-            <input type="checkbox" id="cfg-init-lm" checked />
-            <span>5Hz LM 활성화 (AI 가사·메타데이터·고품질 CoT)</span>
-          </label>
-        </div>
-
-        <div class="grid-2">
-          <div class="field-group">
-            <label for="cfg-lm-model">5Hz LM 모델</label>
-            <select id="cfg-lm-model"></select>
-          </div>
-          <div class="field-group">
-            <label for="cfg-lm-backend">LM 추론 백엔드</label>
-            <select id="cfg-lm-backend">
-              <option value="pt">PyTorch (Windows 안정 추천)</option>
-              <option value="vllm">nano-vLLM (빠름)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="inline-row">
-          <label class="toggle-chip">
-            <input type="checkbox" id="cfg-offload-cpu" checked />
-            <span>CPU 오프로드 (12GB VRAM 권장)</span>
-          </label>
-          <label class="toggle-chip">
-            <input type="checkbox" id="cfg-offload-dit" />
-            <span>DiT도 CPU 오프로드 (저VRAM용)</span>
-          </label>
-        </div>
-
-        <p class="hint">
-          ※ 첫 로드 시 선택한 모델 가중치가 <code>engine/checkpoints/</code> 폴더에 자동으로 다운로드됩니다 (약 6~10GB).
-        </p>
+        <h3>⚙️ ACE Music V1 Flash</h3>
+        <button class="icon-btn" id="btn-close-flash" aria-label="닫기">✕</button>
       </div>
       <div class="modal-body flash-box">
-        <h4>ACE Music V1 Flash</h4>
         <p class="hint" id="flash-state">확인 중...</p>
         <div class="vox-row">
           <select id="cfg-flash-mode" aria-label="Flash 메모리 설정" style="width:auto;flex:1">
@@ -646,11 +433,7 @@
           <button type="button" class="btn btn-sm btn-primary" id="btn-flash-start" disabled>켜기</button>
           <button type="button" class="btn btn-sm btn-secondary" id="btn-flash-stop" disabled>끄기</button>
         </div>
-        <p class="hint">그래픽 메모리에는 한 번에 하나만 올립니다. Flash를 켜면 ACE-Step이 내려가고, ACE-Step으로 곡을 만들면 Flash가 꺼집니다. 모델 제공: <a href="https://acemusic.ai" target="_blank" rel="noopener">ACE Music</a></p>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-ghost" id="btn-unload-engine">VRAM 해제 (언로드)</button>
-        <button class="btn btn-primary" id="btn-init-engine">🚀 엔진 로드 / 모델 전환</button>
+        <p class="hint">켜져 있는 동안 그래픽 메모리를 씁니다. 브라우저 탭만 닫으면 꺼지지 않고, 스튜디오의 검은 창을 닫으면 함께 꺼집니다. 업데이트는 Flash를 끄고 <code>install_flash.bat</code>을 실행하면 됩니다. 모델 제공: <a href="https://acemusic.ai" target="_blank" rel="noopener">ACE Music</a></p>
       </div>
     </div>
   </div>
@@ -659,8 +442,8 @@
   <div class="toast-container" id="toast-container"></div>
 
   <audio id="audio-el" crossorigin="anonymous"></audio>
-  <script src="/static/app.js?v=6"></script>
-  <script src="/static/flash.js?v=1"></script>
-  <script src="/static/vox.js?v=2"></script>
+  <script src="/static/app.js?v=7"></script>
+  <script src="/static/flash.js?v=2"></script>
+  <script src="/static/vox.js?v=3"></script>
 </body>
 </html>

@@ -199,6 +199,24 @@ def harmony(C, B, t, edges):
 
 
 # ---------- 첫 박 ----------
+def triads(C, B, t, edges):
+    """구간마다 소리에 가장 가까운 삼화음의 음 이름표. 소리가 없으면 None.
+    harmony()는 추정한 조 밖의 화음에 감점을 주므로, 악보대로 연주했는지 잴 때는 이쪽을 쓴다"""
+    T = [(r, (r + q) % 12, (r + 7) % 12) for r in range(12) for q in (3, 4)]
+    M = np.zeros((24, 12))
+    for i, x in enumerate(T):
+        M[i, list(x)] = .577
+    X, Y = np.zeros((2, len(edges) - 1, 12))
+    for i, (a, b) in enumerate(zip(edges, edges[1:])):
+        z = (t >= a) & (t < b)
+        if z.any():
+            X[i], Y[i] = C[:, z].mean(1), B[:, z].mean(1)
+    lev = X.sum(1)
+    ok = lev > .08 * np.percentile(lev, 80) if lev.max() > 0 else np.zeros(len(X), bool)
+    unit = lambda v: np.sqrt(v) / (np.linalg.norm(np.sqrt(v)) + 1e-9)
+    return [T[int(np.argmax(M @ unit(x) + .35 * unit(y)[[c[0] for c in T]]))] if o else None for x, y, o in zip(X, Y, ok)]
+
+
 def band_flux(mono):
     """저음(킥·베이스)과 중음(스네어·현) 타격 세기"""
     f, t, Z = stft(mono, LR, nperseg=1024, noverlap=1024 - HOP, boundary=None, padded=False)
@@ -370,9 +388,8 @@ def follow(x, bpm, per, bars, H):
             best = (s, k)
     grid = g[best[1]:best[1] + bars * per + 8]
     ed = np.interp(np.arange(0, bars * per + .1, per / 2), np.arange(len(grid)), grid)
-    R = harmony(C, B, t, ed)
     end = len(mono) / LR
-    hit = [len(set(a["tones"]) & set(b["tones"])) > 1 for a, b, s in zip(R, H, ed) if a["heard"] and s < end]
+    hit = [len(set(a) & set(b["tones"])) > 1 for a, b, s in zip(triads(C, B, t, ed), H, ed) if a and s < end]
     v = 60 / np.array([d.mean() for d in np.array_split(np.diff(beats), max(1, len(beats) // 16))])
     return grid, float(np.mean(hit)) if hit else 0., [round(float(v.min()), 1), round(float(v.max()), 1)]
 

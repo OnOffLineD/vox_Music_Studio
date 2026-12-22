@@ -1,5 +1,6 @@
 """ABC 악보(ACE Music V1 Flash, YuE2 형식): 노래(Vocal)·악기(Ins) 두 성부, 화음 이름은 노래 쪽. 가사는 없다."""
 import re
+from fractions import Fraction
 import numpy as np
 import lyrics as L
 
@@ -153,22 +154,112 @@ def write(notes, harmony, bpm, per, bars, sections, vocal=True):
     return "\n".join(o) + "\n"
 
 
-# ---------- 가사를 음표에 ----------
+# ---------- 반주용 악보 ----------
+def tones(name):
+    """'Dm/F' -> 화음의 음 이름표(베이스부터) [2.., ...]. 읽지 못하는 이름이면 []"""
+    c = chord(name)
+    if not c:
+        return []
+    r, mi = c
+    q, _, low = re.sub(r"^[A-G][#b♯♭]?", "", name).partition("/")
+    third = 2 if "sus2" in q else 5 if "sus" in q else 3 if mi else 4
+    fifth = 6 if re.match(r"dim|°|ø|o\d?$|m7?b5|m7?\(b5\)", q) else 8 if re.match(r"aug|\+", q) else 7
+    L3 = [((r + s) % 12, (("CDEFGAB".index(name[0]) + n) % 7)) for s, n in ((0, 0), (third, 1 if third == 2 else 3 if third == 5 else 2), (fifth, 4))]
+    m = re.match(r"([A-G])([#b♯♭]?)", low)
+    if m:                                                         # 분수 화음은 베이스부터 쌓는다
+        b = (BASE[m[1]] + {"": 0, "#": 1, "♯": 1}.get(m[2], -1)) % 12
+        L3 = [(b, "CDEFGAB".index(m[1]))] + sorted((x for x in L3 if x[0] != b), key=lambda x: (x[0] - b) % 12)
+    return L3
+
+
+def _arp(name, n):
+    """화음을 n개 음으로 펼친다 -> [(음, 글자 번호)]. 노래와 겹치지 않게 C3 근처에서 시작한다"""
+    T = tones(name)
+    if not T:
+        return []
+    b = 48 + T[0][0]
+    up = [(b + (p - T[0][0]) % 12, l) for p, l in T]
+    pat = [0, 1, 2, 1] if len(up) == 3 else [0, 1, 2, 3]
+    return [up[pat[i % 4]] for i in range(n)]
+
+
 def mute(text):
-    """노래 성부의 음표를 쉼표로 바꾼 반주용 악보. 악기 성부와 화음 이름은 그대로 둔다"""
-    out, v = [], "Vocal"
+    """반주용 악보: 노래는 쉼표로 비우고, 악기 성부의 빈 마디에는 화음을 펼친 음표를 넣는다.
+    화음 이름만 두면 Flash가 조 밖의 화음을 다르게 연주한다. 이미 있는 악기 음표는 그대로 둔다"""
+    ch = sorted(read(text)["chords"], key=lambda c: c[0])
+    lead = ch[0][1] if ch and ch[0][0] else None                  # 첫 마디가 비면 Flash가 건너뛰므로 첫 화음으로 채운다
+    if lead:
+        ch.insert(0, (0, lead))
+    out, v, ins, K, bar, unit, at = [], "Vocal", None, {}, 4 * TPQ, 240, 0
+
+    def dur(t):
+        f = Fraction(t, unit)
+        return "" if f == 1 else str(f.numerator) if f.denominator == 1 else f"{f.numerator}/{f.denominator}"
+
+    def ticks(s):
+        a, _, b = s.partition("/")
+        return int(unit * Fraction(int(a or 1), (int(b.strip("/")) if b.strip("/") else 2 ** s.count("/")) if "/" in s else 1))
+
+    def spell(k, l):
+        s = "CDEFGAB"[l]
+        alt = (k - BASE[s] + 6) % 12 - 6
+        o = (k - 60 - BASE[s] - alt) // 12
+        a = "" if alt == K.get(s, 0) else {0: "=", 1: "^", -1: "_", 2: "^^", -2: "__"}[alt]
+        return a + (s if o <= 0 else s.lower()) + ("," * -o if o < 0 else "'" * (o - 1))
+
+    def fill(a, n):                                               # 악보의 a부터 n만큼(쉼표 마디 하나)
+        line, acc = "", {}
+        cut = sorted({a, a + n} | {t for t, _ in ch if a < t < a + n})
+        for s, e in zip(cut, cut[1:]):
+            c = next((c for t, c in reversed(ch) if t <= s), None)
+            N = _arp(c, -(-(e - s) // 240)) if c else []
+            if not N:
+                line += "z" + dur(e - s)
+            for i, (k, l) in enumerate(N):
+                p = spell(k, l)
+                body = p.lstrip("^_=")
+                if acc.get(body, "") != p[:-len(body)]:           # 같은 마디 안의 앞선 임시표를 되돌린다
+                    if p == body:
+                        p = {0: "=", 1: "^", -1: "_"}[K.get("CDEFGAB"[l], 0)] + body
+                    acc[body] = p[:-len(body)]
+                line += p + dur(min(240, e - s - 240 * i))
+        return line
     for l in text.splitlines():
-        m = re.match(r"\s*V:\s*(\w+)", l)
+        m = re.match(r"\s*([A-Za-z]):\s*(.*)", l)
         if m:
-            v = m[1]
-        elif not re.match(r"\s*(%|[A-Za-z]:)", l) and v.lower().startswith("voc"):
-            q = l.split('"')                                       # 홀수 번째는 화음 이름
-            q[::2] = [re.sub(r"(\^\^|__|[\^_=])?[A-Ga-g][,']*(\d*/*\d*)-?", r"z\2", re.sub(r"[()]", "", s)) for s in q[::2]]
-            l = '"'.join(q)
+            a, b = m.groups()
+            if a == "V":
+                v = b.split()[0]
+                if ins is None and not v.lower().startswith("voc"):
+                    ins = v
+            elif a == "L":
+                unit = int(4 * TPQ * Fraction(b.strip()))
+            elif a == "M" and "/" in b:
+                bar = int(4 * TPQ * Fraction(b.strip()))
+            elif a == "K":
+                K = _sig(b)[0]
+        elif l.strip() and not re.match(r"\s*%", l):
+            if v.lower().startswith("voc"):
+                q = l.split('"')                                  # 홀수 번째는 화음 이름
+                for i in range(0, len(q), 2):
+                    s = re.sub(r"(\^\^|__|[\^_=])?[A-Ga-g][,']*(\d*/*\d*)-?", r"z\2", re.sub(r"[()]", "", q[i])) if "[" not in q[i] else q[i]
+                    q[i] = re.sub(r"(?:z\d*/*\d*\s*){2,}", lambda m: "z" + dur(sum(ticks(x) for x in re.findall(r"z(\d*/*\d*)", m[0]))), s)
+                l = (f'"{lead}"' if lead else "") + '"'.join(q)
+                lead = None
+            elif v == ins:
+                new = []
+                for b in l.strip().rstrip("|").split("|"):
+                    z = re.fullmatch(r"\s*Z(\d*)\s*", b)
+                    D = [bar] * int(z[1] or 1) if z else [sum(ticks(x) for x in re.findall(r"(?:[\^_=]*[A-Ga-g][,']*|[zx])(\d*/*\d*)", b))]
+                    for n in D:
+                        new.append(fill(at, n) if z or re.fullmatch(r"(?:\s*[zx]\d*/*\d*)+\s*", b) else b)
+                        at += n
+                l = "|".join(new) + "|"
         out.append(l)
     return "\n".join(out) + "\n"
 
 
+# ---------- 가사를 음표에 ----------
 def _vowel(c):
     """'랑' -> '아': 한 글자를 여러 음으로 끌 때 이어지는 음에 넣는다. 받침은 마지막 음으로 보낸다"""
     if not L.HAN.match(c):

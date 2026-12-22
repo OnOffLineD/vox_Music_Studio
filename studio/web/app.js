@@ -1,20 +1,15 @@
-/* AI Music Studio - Client Controller (ACE-Step 1.5) */
+/* AI Music Studio: 작곡 화면, 플레이어, 라이브러리. 생성은 flash.js, 보컬 초안은 vox.js가 맡는다 */
 
 const state = {
-  mode: "simple", // simple | custom | cover | repaint
+  mode: "simple", // simple | custom | vox
   tracks: [],
   activeTrack: null,
   favOnly: false,
   searchQuery: "",
-  engineStatus: null,
   activeJobId: null,
-  // Source audio for Cover / Repaint
-  srcAudio: null, // { ref, name, url, duration, peaks }
   // Waveform & playback
   mainPeaks: null,
   isLoop: false,
-  // Repaint drag selection
-  repaintDrag: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -142,156 +137,17 @@ function drawMainWaveform() {
   ctx.restore();
 }
 
-function drawRepaintWaveform() {
-  const canvas = $("repaint-canvas");
-  const ctx = canvas.getContext("2d");
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width === 0) return;
-
-  if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
-    canvas.width = Math.round(rect.width * dpr);
-    canvas.height = Math.round(rect.height * dpr);
-  }
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  const w = rect.width;
-  const h = rect.height;
-  ctx.clearRect(0, 0, w, h);
-
-  const src = state.srcAudio;
-  if (!src || !src.peaks) {
-    ctx.fillStyle = "rgba(148, 163, 184, 0.5)";
-    ctx.font = "12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("소스 오디오를 선택하면 파형 위에서 구간을 드래그할 수 있습니다", w / 2, h / 2 + 4);
-    ctx.restore();
-    return;
-  }
-
-  const peaks = src.peaks;
-  const barW = w / peaks.length;
-  const mid = h / 2;
-  for (let i = 0; i < peaks.length; i++) {
-    const amp = Math.max(0.06, peaks[i]) * (h * 0.8);
-    ctx.fillStyle = "rgba(148, 163, 184, 0.4)";
-    ctx.fillRect(i * barW + 0.5, mid - amp / 2, Math.max(1.2, barW - 1.2), amp);
-  }
-
-  // Highlight selected region
-  const dur = src.duration || 1;
-  const startSec = Math.max(0, parseFloat($("repaint-start").value) || 0);
-  const rawEnd = parseFloat($("repaint-end").value);
-  const endSec = rawEnd < 0 || !Number.isFinite(rawEnd) ? dur : Math.min(dur, rawEnd);
-
-  const x1 = (startSec / dur) * w;
-  const x2 = (endSec / dur) * w;
-  ctx.fillStyle = "rgba(124, 92, 255, 0.34)";
-  ctx.fillRect(Math.min(x1, x2), 0, Math.abs(x2 - x1), h);
-  ctx.strokeStyle = "#22d3ee";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(Math.min(x1, x2), 1, Math.abs(x2 - x1), h - 2);
-
-  $("repaint-range-badge").textContent = `${startSec.toFixed(1)}s ~ ${rawEnd < 0 ? "끝" : endSec.toFixed(1) + "s"}`;
-  ctx.restore();
-}
-
-// ----------------------------- Engine Status & Modal -----------------------------
-
-async function refreshStatus() {
-  try {
-    const data = await apiFetch("/api/status");
-    const eng = data.engine;
-    state.engineStatus = eng;
-
-    // GPU Pill
-    const gpu = eng.gpu || {};
-    $("gpu-dot").className = `dot ${gpu.cuda_available ? "dot-ok" : "dot-warn"}`;
-    $("gpu-label").textContent = gpu.cuda_available
-      ? `${gpu.device_name} (${gpu.vram_gb}GB · ${gpu.tier})`
-      : "CPU 모드";
-
-    // Engine Pill
-    const hasStep = eng.available !== false; // VOX 폴더만 옮겨 온 PC에는 ACE-Step이 없다
-    $("gpu-pill").classList.toggle("hidden", !hasStep);
-    document.querySelector('[data-engine="ace-step"]').disabled = !hasStep;
-    if (!hasStep && flash.engine !== "flash") flashPick("flash");
-    if (!hasStep) {
-      $("engine-dot").className = "dot dot-idle";
-      $("engine-label").textContent = "ACE-Step 없음";
-    } else if (eng.initializing) {
-      $("engine-dot").className = "dot dot-warn";
-      $("engine-label").textContent = eng.init_stage || "초기화 중...";
-    } else if (eng.dit_initialized) {
-      $("engine-dot").className = "dot dot-ok";
-      const lmTag = eng.lm_initialized ? ` + ${eng.current_lm_model.replace("acestep-5Hz-lm-", "LM ")}` : " (DiT 전용)";
-      $("engine-label").textContent = `${eng.current_dit_model.replace("acestep-v15-", "")}${lmTag}`;
-    } else {
-      $("engine-dot").className = "dot dot-idle";
-      $("engine-label").textContent = "엔진 미로드 (첫 생성 시 자동 로드)";
-    }
-
-    populateEngineModal(eng);
-  } catch (err) {
-    console.warn("Status refresh error:", err);
-  }
-}
-
-let modalPopulated = false;
-function populateEngineModal(eng) {
-  const gpu = eng.gpu || {};
-  document.body.classList.toggle("no-ace-step", eng.available === false);
-  $("modal-gpu-summary").innerHTML = gpu.cuda_available
-    ? `<strong>${gpu.device_name}</strong> · VRAM ${gpu.vram_gb}GB · 티어 <strong>${gpu.tier}</strong> · PyTorch ${gpu.torch_version}<br/>추천: DiT <code>${gpu.recommended_dit}</code> + LM <code>${gpu.recommended_lm}</code> (최대 ${gpu.max_duration}초, 배치 ${gpu.max_batch_size})`
-    : `CUDA GPU가 감지되지 않았습니다 (CPU 모드).`;
-
-  if (modalPopulated) return;
-  modalPopulated = true;
-
-  const ditSel = $("cfg-dit-model");
-  ditSel.innerHTML = "";
-  (eng.dit_models || []).forEach((m) => {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    const dl = eng.downloaded?.[m.id] ? " [설치됨]" : "";
-    opt.textContent = m.name + dl;
-    if (m.id === eng.current_dit_model) opt.selected = true;
-    ditSel.appendChild(opt);
-  });
-
-  const lmSel = $("cfg-lm-model");
-  lmSel.innerHTML = "";
-  (eng.lm_models || []).forEach((m) => {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    const dl = eng.downloaded?.[m.id] ? " [설치됨]" : "";
-    opt.textContent = m.name + dl;
-    if (m.id === eng.current_lm_model) opt.selected = true;
-    lmSel.appendChild(opt);
-  });
-
-  $("cfg-lm-backend").value = eng.current_lm_backend || "pt";
-  $("cfg-offload-cpu").checked = Boolean(eng.offload_to_cpu);
-  $("cfg-offload-dit").checked = Boolean(eng.offload_dit_to_cpu);
-}
-
 // ----------------------------- Mode Switching -----------------------------
 
 function updateActiveParamsBar() {
-  const el = $("active-params-text");
-  if (!el) return;
-  if (state.mode === "simple") {
-    const dur = $("simple-duration").value ? `${$("simple-duration").value}초` : "길이 자동";
-    const bpm = $("simple-bpm").value ? `${$("simple-bpm").value} BPM` : "BPM 자동";
-    const inst = $("simple-instrumental").checked ? "연주곡" : `보컬(${$("simple-lang").value})`;
-    el.textContent = `간편 작곡 · ${dur} · ${bpm} · 키 자동 · ${inst}`;
-  } else {
-    const dur = $("meta-duration").value ? `${$("meta-duration").value}초` : "길이 자동";
-    const bpm = $("meta-bpm").value ? `${$("meta-bpm").value} BPM` : "BPM 자동";
-    const key = $("meta-key").value || "키 자동";
-    const inst = $("instrumental-toggle").checked ? "연주곡" : `보컬(${$("meta-lang").value})`;
-    el.textContent = `적용 설정 · ${dur} · ${bpm} · ${key} · ${inst}`;
-  }
+  const simple = state.mode === "simple";
+  const dur = $(simple ? "simple-duration" : "meta-duration").value;
+  const bpm = $(simple ? "simple-bpm" : "meta-bpm").value;
+  const key = simple ? "" : $("meta-key").value;
+  const inst = simple || $("instrumental-toggle").checked;
+  $("active-params-text").textContent = [
+    dur ? `길이 ${dur}초` : "길이 자동", bpm ? `${bpm} BPM` : "BPM 자동", key || "키 자동", inst ? "연주곡" : `보컬(${$("meta-lang").value})`,
+  ].join(" · ");
 }
 
 function syncInstrumentalUI() {
@@ -311,7 +167,7 @@ function resetCustomFields(silent = false) {
   $("meta-bpm").value = "";
   $("meta-key").value = "";
   $("meta-timesig").value = "";
-  $("meta-duration").value = "45";
+  $("meta-duration").value = "";
   $("adv-seed").value = "-1";
   $("adv-random-seed").checked = true;
   syncInstrumentalUI();
@@ -326,70 +182,11 @@ function setMode(mode) {
   });
 
   $("section-simple").classList.toggle("hidden", mode !== "simple");
-  $("section-shared-fields").classList.toggle("hidden", mode === "simple" || mode === "vox");
+  $("section-custom").classList.toggle("hidden", mode !== "custom");
   voxEnter(mode === "vox");
-  flashDraw();
-  const isAudioMode = mode === "cover" || mode === "repaint";
-  $("section-source-audio").classList.toggle("hidden", !isAudioMode);
-  $("cover-controls").classList.toggle("hidden", mode !== "cover");
-  $("repaint-controls").classList.toggle("hidden", mode !== "repaint");
 
-  const btnText = {
-    simple: "🎵 간편 작곡 바로 생성하기",
-    custom: "🎵 커스텀 음악 생성하기",
-    cover: "🔁 커버 / 리믹스 생성하기",
-    repaint: "✂️ 선택 구간 재작곡하기",
-    vox: "🎤 세 가지 안 만들기",
-  };
-  $("btn-generate").textContent = btnText[mode] || "🎵 음악 생성하기";
-
+  $("btn-generate").textContent = { simple: "🎵 연주곡 만들기", custom: "🎵 곡 만들기", vox: "🎤 세 가지 안 만들기" }[mode];
   updateActiveParamsBar();
-  if (mode === "repaint") {
-    requestAnimationFrame(drawRepaintWaveform);
-  }
-}
-
-// ----------------------------- Source Audio Handling -----------------------------
-
-async function setSourceAudio({ ref, name, url, duration }) {
-  state.srcAudio = { ref, name, url, duration: duration || null, peaks: null };
-  $("src-active-name").textContent = duration ? `${name} (${fmtTime(duration)})` : name;
-  $("src-active-bar").classList.remove("hidden");
-
-  const decoded = await extractPeaks(url, 140);
-  if (state.srcAudio && state.srcAudio.ref === ref) {
-    state.srcAudio.peaks = decoded.peaks;
-    if (decoded.duration) {
-      state.srcAudio.duration = decoded.duration;
-      $("src-active-name").textContent = `${name} (${fmtTime(decoded.duration)})`;
-    }
-    drawRepaintWaveform();
-  }
-}
-
-function clearSourceAudio() {
-  state.srcAudio = null;
-  $("src-active-bar").classList.add("hidden");
-  $("src-file-input").value = "";
-  drawRepaintWaveform();
-}
-
-async function uploadSourceFile(file) {
-  const form = new FormData();
-  form.append("file", file);
-  showToast("오디오 업로드 중...");
-  try {
-    const data = await apiFetch("/api/upload", { method: "POST", body: form });
-    await setSourceAudio({
-      ref: data.filename,
-      name: data.original_name,
-      url: data.audio_url,
-      duration: data.duration,
-    });
-    showToast(`소스 오디오 준비 완료: ${data.original_name}`, "success");
-  } catch (err) {
-    showToast(`업로드 실패: ${err.message}`, "error");
-  }
 }
 
 // ----------------------------- Job Polling -----------------------------
@@ -397,9 +194,6 @@ async function uploadSourceFile(file) {
 function setBusy(busy, stage = "", progress = 0) {
   document.body.classList.toggle("busy", busy);
   $("btn-generate").disabled = busy;
-  $("btn-inspire-only").disabled = busy;
-  $("btn-format-ai").disabled = busy;
-  $("btn-analyze-src").disabled = busy;
 
   const box = $("job-progress-box");
   box.classList.toggle("hidden", !busy);
@@ -424,13 +218,11 @@ async function pollJob(jobId) {
           clearInterval(timer);
           state.activeJobId = null;
           setBusy(false);
-          refreshStatus();
           resolve(job.result);
         } else if (job.status === "failed") {
           clearInterval(timer);
           state.activeJobId = null;
           setBusy(false);
-          refreshStatus();
           reject(new Error(job.error || "작업이 실패했습니다."));
         }
       } catch (err) {
@@ -441,205 +233,6 @@ async function pollJob(jobId) {
       }
     }, 900);
   });
-}
-
-// ----------------------------- Generation & AI Assistants -----------------------------
-
-async function handleInspire(autoGenerate = false) {
-  const query = $("simple-query").value.trim();
-  if (!query) {
-    showToast("먼저 원하는 음악에 대한 설명을 입력해주세요.", "error");
-    return;
-  }
-  const simpleInstrumental = $("simple-instrumental").checked;
-  const simpleDuration = $("simple-duration").value ? parseFloat($("simple-duration").value) : null;
-  const simpleBpm = $("simple-bpm").value ? parseInt($("simple-bpm").value, 10) : null;
-  const simpleTitle = $("simple-title").value.trim();
-  const simpleLang = $("simple-lang").value;
-
-  try {
-    const { job_id } = await apiFetch("/api/ai/inspire", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query,
-        instrumental: simpleInstrumental,
-        vocal_language: simpleInstrumental ? "unknown" : simpleLang,
-        temperature: parseFloat($("adv-lm-temp").value) || 0.85,
-      }),
-    });
-    const res = await pollJob(job_id);
-
-    // Clear stale fields first so previous BPM/Key/Lyrics never leak into new track
-    resetCustomFields(true);
-
-    $("track-title").value = simpleTitle || query.slice(0, 32);
-    $("caption-input").value = res.caption || query;
-    $("instrumental-toggle").checked = simpleInstrumental || Boolean(res.instrumental);
-    $("lyrics-input").value = $("instrumental-toggle").checked ? "" : (res.lyrics || "");
-
-    // Respect user-specified simple BPM/duration first, otherwise use LM output (guarding extreme outliers)
-    if (simpleBpm) {
-      $("meta-bpm").value = simpleBpm;
-    } else if (res.bpm && res.bpm >= 40 && res.bpm <= 220) {
-      $("meta-bpm").value = res.bpm;
-    }
-    if (simpleDuration) {
-      $("meta-duration").value = Math.round(simpleDuration);
-    } else if (res.duration) {
-      $("meta-duration").value = Math.round(res.duration);
-    }
-    if (res.keyscale) $("meta-key").value = res.keyscale;
-    if (res.timesignature) $("meta-timesig").value = String(res.timesignature);
-    if (res.language && !$("instrumental-toggle").checked) $("meta-lang").value = res.language;
-
-    syncInstrumentalUI();
-    showToast("AI가 스타일·메타데이터를 새로 작성했습니다!", "success");
-
-    if (autoGenerate) {
-      await handleGenerate(true);
-    } else {
-      setMode("custom");
-    }
-  } catch (err) {
-    showToast(`AI 작곡 기획 실패: ${err.message}`, "error");
-  }
-}
-
-async function handleFormatPrompt() {
-  const caption = $("caption-input").value.trim();
-  const lyrics = $("instrumental-toggle").checked ? "[Instrumental]" : $("lyrics-input").value.trim();
-  if (!caption && !lyrics) {
-    showToast("스타일 프롬프트나 가사를 먼저 입력해주세요.", "error");
-    return;
-  }
-  try {
-    const { job_id } = await apiFetch("/api/ai/format", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        caption,
-        lyrics,
-        bpm: $("meta-bpm").value ? parseInt($("meta-bpm").value, 10) : null,
-        duration: $("meta-duration").value ? parseFloat($("meta-duration").value) : null,
-        keyscale: $("meta-key").value,
-        timesignature: $("meta-timesig").value,
-        language: $("instrumental-toggle").checked ? "unknown" : $("meta-lang").value,
-      }),
-    });
-    const res = await pollJob(job_id);
-    if (res.caption) $("caption-input").value = res.caption;
-    if (res.lyrics && !$("instrumental-toggle").checked) $("lyrics-input").value = res.lyrics;
-    if (!$("meta-bpm").value && res.bpm && res.bpm >= 40 && res.bpm <= 220) $("meta-bpm").value = res.bpm;
-    if (!$("meta-key").value && res.keyscale) $("meta-key").value = res.keyscale;
-    if (!$("meta-timesig").value && res.timesignature) $("meta-timesig").value = String(res.timesignature);
-    updateActiveParamsBar();
-    showToast("AI가 프롬프트와 메타데이터를 다듬었습니다!", "success");
-  } catch (err) {
-    showToast(`프롬프트 확장 실패: ${err.message}`, "error");
-  }
-}
-
-async function handleAnalyzeSource() {
-  if (!state.srcAudio) return;
-  try {
-    const { job_id } = await apiFetch("/api/ai/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audio_ref: state.srcAudio.ref }),
-    });
-    const res = await pollJob(job_id);
-    if (res.caption) $("caption-input").value = res.caption;
-    if (res.lyrics) $("lyrics-input").value = res.lyrics;
-    if (res.bpm) $("meta-bpm").value = res.bpm;
-    if (res.keyscale) $("meta-key").value = res.keyscale;
-    if (res.language) $("meta-lang").value = res.language;
-    showToast("오디오 분석 완료! 추출된 스타일/BPM/키가 입력창에 채워졌습니다.", "success");
-  } catch (err) {
-    showToast(`오디오 분석 실패: ${err.message}`, "error");
-  }
-}
-
-async function handleGenerate(skipSimpleCheck = false) {
-  if (state.mode === "vox") return voxDraft();
-  if (flash.engine === "flash" && (state.mode === "simple" || state.mode === "custom")) return flashGenerate();
-
-  // In simple mode, always run fresh inspiration from current simple-query so stale custom fields never interfere
-  if (!skipSimpleCheck && state.mode === "simple") {
-    if (!$("simple-query").value.trim()) {
-      showToast("간편 작곡 설명을 입력해주세요.", "error");
-      return;
-    }
-    await handleInspire(true);
-    return;
-  }
-
-  const taskType = state.mode === "cover" ? "cover" : state.mode === "repaint" ? "repaint" : "text2music";
-  const caption = $("caption-input").value.trim();
-  const instrumental = $("instrumental-toggle").checked;
-  const lyrics = instrumental ? "[Instrumental]" : $("lyrics-input").value.trim();
-
-  if (taskType === "text2music" && !caption && !lyrics) {
-    showToast("스타일 프롬프트 또는 가사를 입력해주세요.", "error");
-    return;
-  }
-  if ((taskType === "cover" || taskType === "repaint") && !state.srcAudio) {
-    showToast("커버/재작곡할 소스 오디오를 먼저 선택해주세요.", "error");
-    return;
-  }
-
-  const payload = {
-    title: $("track-title").value.trim(),
-    task_type: taskType,
-    caption,
-    lyrics,
-    instrumental,
-    vocal_language: instrumental ? "unknown" : $("meta-lang").value,
-    bpm: $("meta-bpm").value ? parseInt($("meta-bpm").value, 10) : null,
-    keyscale: $("meta-key").value,
-    timesignature: $("meta-timesig").value,
-    duration: $("meta-duration").value ? parseFloat($("meta-duration").value) : null,
-    batch_size: parseInt($("meta-batch").value, 10) || 1,
-    inference_steps: parseInt($("adv-steps").value, 10) || 8,
-    guidance_scale: parseFloat($("adv-cfg").value) || 7.0,
-    seed: parseInt($("adv-seed").value, 10) || -1,
-    use_random_seed: $("adv-random-seed").checked,
-    shift: parseFloat($("adv-shift")?.value) || 3.0,
-    infer_method: $("adv-method").value,
-    thinking: $("adv-thinking").checked,
-    lm_temperature: parseFloat($("adv-lm-temp").value) || 0.85,
-    audio_format: $("adv-format").value,
-    fade_in_duration: parseFloat($("adv-fade-in").value) || 0,
-    fade_out_duration: parseFloat($("adv-fade-out").value) || 0,
-    src_audio: (taskType === "cover" || taskType === "repaint") && state.srcAudio ? state.srcAudio.ref : null,
-    audio_cover_strength: Number.isFinite(parseFloat($("cover-strength").value))
-      ? parseFloat($("cover-strength").value)
-      : 0.5,
-    cover_noise_strength: Number.isFinite(parseFloat($("cover-noise").value))
-      ? parseFloat($("cover-noise").value)
-      : 0.2,
-    repainting_start: taskType === "repaint" ? (parseFloat($("repaint-start").value) || 0.0) : 0.0,
-    repainting_end: taskType === "repaint" ? parseFloat($("repaint-end").value) : -1.0,
-    repaint_mode: $("repaint-mode").value,
-    repaint_wav_crossfade_sec: taskType === "repaint" ? (parseFloat($("repaint-xfade").value) || 0.0) : 0.0,
-  };
-
-  try {
-    const { job_id } = await apiFetch("/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const res = await pollJob(job_id);
-    await loadTracks();
-    const newTracks = res.tracks || [];
-    if (newTracks.length > 0) {
-      selectTrack(newTracks[0], true);
-      showToast(`🎵 ${newTracks.length}곡 생성 완료! (${res.elapsed}초)`, "success");
-    }
-  } catch (err) {
-    showToast(`생성 실패: ${err.message}`, "error");
-  }
 }
 
 // ----------------------------- Track Library & Stage -----------------------------
@@ -671,16 +264,16 @@ function renderTrackList() {
     const card = document.createElement("div");
     card.className = `track-card ${state.activeTrack?.id === track.id ? "active" : ""}`;
 
-    const bpmTxt = track.metas?.bpm ? `${track.metas.bpm} BPM` : "";
+    const bpmTxt = track.metas?.bpm ? bpmLabel(track.metas) : "";
     const keyTxt = track.metas?.keyscale || "";
     const durTxt = track.duration ? fmtTime(track.duration) : "";
-    const metaParts = [track.task_type, durTxt, bpmTxt, keyTxt].filter(Boolean).join(" · ");
+    const metaParts = [durTxt, bpmTxt, keyTxt].filter(Boolean).join(" · ");
 
     card.innerHTML = `
       <div class="track-thumb" style="background: ${hashGradient(track.id + track.title)}">♪</div>
       <div class="track-info">
         <div class="track-title-row">
-          <strong>${escapeHtml(track.title)}</strong>${track.readonly ? '<span class="track-origin">기존 곡</span>' : ""}${track.score ? '<span class="track-origin">악보 있음</span>' : ""}
+          <strong>${escapeHtml(track.title)}</strong>${track.readonly ? '<span class="track-origin">이전 곡</span>' : ""}${track.score ? '<span class="track-origin">악보 있음</span>' : ""}
         </div>
         <div class="track-caption">${escapeHtml(track.caption || "(스타일 설명 없음)")}</div>
         <div class="track-meta">${escapeHtml(metaParts)}</div>
@@ -732,16 +325,13 @@ async function selectTrack(track, autoPlay = false) {
   $("stage-lyrics-text").textContent = track.lyrics?.trim() || "(가사 없음 / 연주곡)";
 
   const badges = [];
-  if (track.task_type) badges.push(track.task_type);
   if (track.duration) badges.push(fmtTime(track.duration));
-  if (track.metas?.bpm) badges.push(`${track.metas.bpm} BPM`);
+  if (track.metas?.bpm) badges.push(bpmLabel(track.metas));
   if (track.metas?.keyscale) badges.push(track.metas.keyscale);
   if (track.seed !== null && track.seed !== undefined) badges.push(`Seed ${track.seed}`);
   $("stage-badges").innerHTML = badges.map((b) => `<span class="badge">${escapeHtml(b)}</span>`).join("");
 
   $("btn-stage-reuse").disabled = false;
-  $("btn-stage-cover").disabled = false;
-  $("btn-stage-repaint").disabled = false;
   $("btn-stage-vox").disabled = false;
   vox.playing = "";
   const dl = $("btn-stage-download");
@@ -766,35 +356,38 @@ async function selectTrack(track, autoPlay = false) {
   }
 }
 
-function applyTrackParams(track) {
-  const p = track.params || {};
-  resetCustomFields(true);
-  $("track-title").value = track.title;
-  $("caption-input").value = track.caption || p.caption || "";
-  $("instrumental-toggle").checked = Boolean(p.instrumental);
-  $("lyrics-input").value = p.instrumental ? "" : (track.lyrics || p.lyrics || "");
-  if (track.metas?.bpm || p.bpm) $("meta-bpm").value = track.metas?.bpm || p.bpm;
-  if (track.metas?.keyscale || p.keyscale) $("meta-key").value = track.metas?.keyscale || p.keyscale;
-  if (track.duration || p.duration) $("meta-duration").value = Math.round(track.duration || p.duration);
-  if (track.seed !== null && track.seed !== undefined) {
-    $("adv-seed").value = track.seed;
-  }
-  syncInstrumentalUI();
-  setMode("custom");
-  showToast("트랙의 프롬프트와 설정을 콘솔로 불러왔습니다.", "info");
+/** 악보의 빠르기가 계획과 다르면 함께 보여 준다 */
+function bpmLabel(m) {
+  const other = m.score_bpm && Math.abs(m.score_bpm / m.bpm - 1) > 0.03;
+  return `${m.bpm} BPM${other ? ` (악보 ${Math.round(m.score_bpm)})` : ""}`;
 }
 
-async function sendTrackToAudioMode(track, targetMode) {
-  setMode(targetMode);
-  await setSourceAudio({
-    ref: track.id,
-    name: track.title,
-    url: track.audio_url,
-    duration: track.duration,
-  });
-  $("caption-input").value = track.caption || "";
-  $("lyrics-input").value = track.lyrics || "";
-  showToast(`"${track.title}"을(를) ${targetMode === "cover" ? "커버/리믹스" : "구간 재작곡"} 소스로 불러왔습니다.`, "success");
+/** 목록에 있는 값만 고른다. 모델은 플랫을 ♭로 적는다 */
+function pickOption(id, value) {
+  const v = String(value ?? "").replace("♭", "b").replace("♯", "#");
+  $(id).value = [...$(id).options].some((o) => o.value === v) ? v : $(id).options[0].value;
+}
+
+function applyTrackParams(track) {
+  const p = track.params || {};
+  const m = track.metas || {};
+  const same = p.engine === "flash"; // Flash 곡은 요청한 값과 시드를 그대로 넣어야 같은 곡이 나온다
+  resetCustomFields(true);
+  $("track-title").value = track.title;
+  $("caption-input").value = p.caption || track.caption || "";
+  $("instrumental-toggle").checked = Boolean(p.instrumental);
+  $("lyrics-input").value = p.instrumental ? "" : (p.lyrics || track.lyrics || "");
+  $("meta-bpm").value = (same ? p.bpm : m.bpm || p.bpm) || "";
+  $("meta-duration").value = same && p.duration ? p.duration : "";
+  pickOption("meta-key", same ? p.keyscale : m.keyscale || p.keyscale);
+  pickOption("meta-timesig", same ? p.timesignature : m.timesignature || p.timesignature);
+  if (!p.instrumental) pickOption("meta-lang", p.vocal_language);
+  const fixed = same && track.seed !== null && track.seed !== undefined;
+  $("adv-random-seed").checked = !fixed;
+  $("adv-seed").value = fixed ? track.seed : "-1";
+  syncInstrumentalUI();
+  setMode("custom");
+  showToast(fixed ? "설정과 시드를 불러왔습니다. 새로 뽑으려면 '시드'에서 랜덤을 켜세요." : "설명과 설정을 불러왔습니다. 이전 엔진의 곡이라 같은 소리가 나오지는 않습니다.", "info", 6000);
 }
 
 async function toggleFavorite(track) {
@@ -862,81 +455,19 @@ function bindEvents() {
     });
   });
 
-  // Sliders
-  $("cover-strength").addEventListener("input", (e) => {
-    $("cover-strength-val").textContent = parseFloat(e.target.value).toFixed(2);
-  });
-  $("cover-noise").addEventListener("input", (e) => {
-    $("cover-noise-val").textContent = parseFloat(e.target.value).toFixed(2);
-  });
-
-  // Dropzone
-  const dz = $("src-dropzone");
-  const fileInput = $("src-file-input");
-  dz.addEventListener("click", () => fileInput.click());
-  dz.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    dz.classList.add("dragover");
-  });
-  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-  dz.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dz.classList.remove("dragover");
-    if (e.dataTransfer.files?.[0]) uploadSourceFile(e.dataTransfer.files[0]);
-  });
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files?.[0]) uploadSourceFile(fileInput.files[0]);
-  });
-  $("btn-clear-src").addEventListener("click", clearSourceAudio);
-  $("btn-analyze-src").addEventListener("click", handleAnalyzeSource);
-
-  // Repaint canvas drag selection
-  const rc = $("repaint-canvas");
-  const clientXToSec = (clientX) => {
-    const rect = rc.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return ratio * (state.srcAudio?.duration || 0);
-  };
-  rc.addEventListener("mousedown", (e) => {
-    if (!state.srcAudio?.duration) return;
-    const s = clientXToSec(e.clientX);
-    state.repaintDrag = { anchor: s };
-    $("repaint-start").value = s.toFixed(1);
-    $("repaint-end").value = Math.min(state.srcAudio.duration, s + 2).toFixed(1);
-    drawRepaintWaveform();
-  });
-  window.addEventListener("mousemove", (e) => {
-    if (!state.repaintDrag || !state.srcAudio?.duration) return;
-    const cur = clientXToSec(e.clientX);
-    const a = Math.min(state.repaintDrag.anchor, cur);
-    const b = Math.max(state.repaintDrag.anchor, cur);
-    $("repaint-start").value = a.toFixed(1);
-    $("repaint-end").value = Math.max(a + 0.5, b).toFixed(1);
-    drawRepaintWaveform();
-  });
-  window.addEventListener("mouseup", () => {
-    state.repaintDrag = null;
-  });
-  $("repaint-start").addEventListener("input", drawRepaintWaveform);
-  $("repaint-end").addEventListener("input", drawRepaintWaveform);
-
   // Main Actions
-  $("btn-inspire-only").addEventListener("click", () => handleInspire(false));
-  $("btn-format-ai").addEventListener("click", handleFormatPrompt);
-  $("btn-generate").addEventListener("click", () => handleGenerate(false));
+  $("btn-generate").addEventListener("click", () => (state.mode === "vox" ? voxDraft() : flashGenerate()));
   $("btn-reset-custom").addEventListener("click", () => resetCustomFields(false));
   $("instrumental-toggle").addEventListener("change", syncInstrumentalUI);
 
   // Live summary bar updates
-  ["simple-duration", "simple-bpm", "simple-lang", "simple-instrumental", "meta-duration", "meta-bpm", "meta-key", "meta-lang"].forEach((id) => {
+  ["simple-duration", "simple-bpm", "meta-duration", "meta-bpm", "meta-key", "meta-lang"].forEach((id) => {
     $(id)?.addEventListener("input", updateActiveParamsBar);
     $(id)?.addEventListener("change", updateActiveParamsBar);
   });
 
   // Stage quick actions
   $("btn-stage-reuse").addEventListener("click", () => state.activeTrack && applyTrackParams(state.activeTrack));
-  $("btn-stage-cover").addEventListener("click", () => state.activeTrack && sendTrackToAudioMode(state.activeTrack, "cover"));
-  $("btn-stage-repaint").addEventListener("click", () => state.activeTrack && sendTrackToAudioMode(state.activeTrack, "repaint"));
 
   // Audio player controls
   $("btn-play").addEventListener("click", () => {
@@ -996,56 +527,8 @@ function bindEvents() {
     loadTracks();
   });
 
-  // Engine Modal
-  $("btn-open-engine-modal").addEventListener("click", () => {
-    refreshStatus();
-    $("engine-modal").classList.remove("hidden");
-  });
-  $("btn-close-engine-modal").addEventListener("click", () => $("engine-modal").classList.add("hidden"));
-  $("engine-modal").addEventListener("click", (e) => {
-    if (e.target === $("engine-modal")) $("engine-modal").classList.add("hidden");
-  });
-
-  $("btn-init-engine").addEventListener("click", async () => {
-    $("engine-modal").classList.add("hidden");
-    try {
-      const ditModel = $("cfg-dit-model").value;
-      const isTurbo = ditModel.includes("turbo");
-      $("adv-steps").value = isTurbo ? "8" : "32";
-
-      const { job_id } = await apiFetch("/api/engine/init", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dit_model: ditModel,
-          lm_model: $("cfg-lm-model").value,
-          init_lm: $("cfg-init-lm").checked,
-          lm_backend: $("cfg-lm-backend").value,
-          offload_to_cpu: $("cfg-offload-cpu").checked,
-          offload_dit_to_cpu: $("cfg-offload-dit").checked,
-        }),
-      });
-      await pollJob(job_id);
-      showToast("ACE-Step 1.5 엔진이 준비되었습니다!", "success");
-    } catch (err) {
-      showToast(`엔진 초기화 실패: ${err.message}`, "error", 6000);
-    }
-  });
-
-  $("btn-unload-engine").addEventListener("click", async () => {
-    try {
-      await apiFetch("/api/engine/unload", { method: "POST" });
-      await refreshStatus();
-      $("engine-modal").classList.add("hidden");
-      showToast("VRAM이 해제되었습니다.");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  });
-
   window.addEventListener("resize", () => {
     drawMainWaveform();
-    drawRepaintWaveform();
   });
 }
 
@@ -1054,8 +537,8 @@ function bindEvents() {
 async function initApp() {
   bindEvents();
   setMode("simple");
-  await Promise.all([refreshStatus(), loadTracks()]);
-  setInterval(refreshStatus, 8000);
+  await loadTracks();
 }
 
 window.addEventListener("DOMContentLoaded", initApp); // vox.js까지 읽은 뒤에 시작한다
+

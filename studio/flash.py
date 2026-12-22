@@ -7,15 +7,16 @@ API 설명: https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/API.m
 from __future__ import annotations
 
 import json
-import os
+import math
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 
 import flash_setup as setup
 
@@ -55,6 +56,11 @@ def _ours(port: int, timeout: float) -> bool:
 def _whole_flac(data: bytes) -> bool:
     """머리말에 전체 길이가 적혀 있는지"""
     return len(data) > 42 and data[:4] == b"fLaC" and (int.from_bytes(data[18:26], "big") & ((1 << 36) - 1)) > 0
+
+
+def _key(name: Optional[str]) -> Optional[str]:
+    """모델이 쓰는 표기로 바꾼다. 플랫은 ♭, 샵은 #이다(B♭ major, F# minor)"""
+    return (name or "").replace("b ", "♭ ").replace("♯", "#") or None
 
 
 class Flash:
@@ -181,16 +187,21 @@ class Flash:
 
     # ---------- 곡 만들기 ----------
     def song(self, dest: Path, progress: Progress = None, **fields: Any) -> Dict[str, Any]:
-        """한 곡을 만들어 dest(.flac)에 저장한다. 악보가 있으면 같은 이름의 .abc도 저장한다"""
+        """한 곡을 만들어 dest(.flac)에 저장한다. 악보가 있으면 같은 이름의 .abc도 저장한다.
+
+        돌려주는 id는 Flash가 보관하는 원본의 ID다. 이어 만들기 같은 기능이 이 ID를 쓴다.
+        """
         port = self.find()
         if not port:
-            raise FlashError("Flash가 꺼져 있습니다. '모델 / 엔진 설정'에서 켜 주세요.")
+            raise FlashError("Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
         body = {k: v for k, v in fields.items() if v not in (None, "")}
         s = _call(port, "/api/sessions", body)
         sid, since, total = s["id"], 0, float(body.get("duration") or 0)
         seed = (s.get("options") or {}).get("seed")
         meta: Dict[str, Any] = {}
         score, error, done, status = body.get("score"), None, 0.0, s.get("status")
+        head = 0.08 if score else 0.3                      # 계획과 악보가 차지하는 몫. 악보를 주면 쓰는 시간이 없다
+        played = heard = 0.0                               # 연주로 정해진 길이, 소리로 바뀐 길이(초)
         say = progress or (lambda p, t: None)
         misses = 0
         while True:
@@ -215,14 +226,22 @@ class Flash:
                     score = e.get("text") or score
                 elif k == "error":
                     error = e.get("message")
-                elif k == "lm_progress":
-                    q = min(1.0, float(e.get("seconds") or 0) / total) if total else 0.3
-                    done = max(done, 0.08 + (0.5 * q if e.get("stage") == "music" else 0.04))
-                    say(done, {"plan": "곡 계획을 세우는 중...", "abc": "악보를 쓰는 중..."}.get(e.get("stage"), "연주를 만드는 중..."))
-                elif k == "audio":
-                    q = min(1.0, float(e.get("end") or 0) / 48000 / total) if total else 0.5
-                    done = max(done, 0.58 + 0.36 * q)
-                    say(done, "소리로 바꾸는 중...")
+                elif k in ("lm_progress", "audio") or (k == "stage_end" and e.get("stage") == "music"):
+                    n, stage = float(e.get("tokens") or 0), e.get("stage")
+                    if k == "audio":
+                        heard = float(e.get("end") or 0) / 48000
+                    elif stage == "music":
+                        played = n / 25                    # 음악 토큰은 1초에 25개. seconds는 걸린 시간이라 쓰지 않는다
+                        if k == "stage_end" and n:
+                            total = played                 # 예정보다 일찍 끝나는 곡도 있다
+                    if stage in ("plan", "abc"):
+                        done = max(done, 0.03 if stage == "plan" else 0.06 + (head - 0.06) * (1 - math.exp(-n / 400)))
+                        say(done, "곡 계획을 세우는 중..." if stage == "plan" else "악보를 쓰는 중...")
+                    else:
+                        a, b = (min(1.0, x / total) if total else 0.5 for x in (played, heard))
+                        done = max(done, head + (0.96 - head) * (0.7 * a + 0.3 * b))
+                        now, what = (played, "연주를 만드는 중") if a < 1 else (heard, "소리로 바꾸는 중")
+                        say(done, f"{what}... {now:.0f} / {total:.0f}초" if total else f"{what}... {now:.0f}초")
             status = r.get("status") or status
             if status in ("complete", "stopped", "failed", "paused"):
                 if not r.get("events"):
@@ -244,27 +263,66 @@ class Flash:
                 pass
         if score:
             dest.with_suffix(".abc").write_text(score, encoding="utf-8", newline="\n")
-        return {"path": str(dest), "seed": seed, "meta": meta, "score": score}
+        return {"id": sid, "path": str(dest), "seed": seed, "meta": meta, "score": score}
 
-    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None) -> Dict[str, Any]:
-        """engine_manager.generate와 같은 모양으로 돌려준다"""
-        t = time.time()
+    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None) -> Iterator[Dict[str, Any]]:
+        """요청한 수만큼 차례로 만든다. 한 곡이 끝날 때마다 돌려준다"""
         n = max(1, min(4, int(payload.get("batch_size") or 1)))
-        seed = int(payload.get("seed") if payload.get("seed") is not None else -1)
-        if payload.get("use_random_seed"):
-            seed = -1
-        audios: List[Dict[str, Any]] = []
-        meta: Dict[str, Any] = {}
+        seed = -1 if payload.get("use_random_seed") else int(payload["seed"] if payload.get("seed") is not None else -1)
+        sung, lang = not payload.get("instrumental"), payload.get("vocal_language")
         for i in range(n):
+            t = time.time()
             cb = (lambda p, s, i=i: progress_cb((i + p) / n, s + (f" ({i + 1}/{n})" if n > 1 else ""))) if progress_cb else None
             r = self.song(
                 save_dir / f"flash_{i + 1}.flac", cb, caption=payload.get("caption") or "",
-                lyrics=None if payload.get("instrumental") else payload.get("lyrics"), duration=payload.get("duration") or None,
-                bpm=payload.get("bpm") or None, keyscale=(payload.get("keyscale") or "").replace("b ", "♭ ").replace("# ", "♯ ") or None,
+                lyrics=payload.get("lyrics") if sung else None, language=lang if sung and lang != "unknown" else None,
+                duration=payload.get("duration") or None, bpm=payload.get("bpm") or None, keyscale=_key(payload.get("keyscale")),
                 timesignature=int(payload["timesignature"]) if payload.get("timesignature") else None, seed=seed + i if seed >= 0 else None, abc=True,
             )
-            meta = meta or r["meta"]
-            audios.append({"path": r["path"], "params": {"seed": r["seed"]}})
-        keep = {k: meta.get(k) for k in ("bpm", "keyscale", "timesignature") if meta.get(k)}
-        return {"audios": audios, "extra_outputs": {"lm_metadata": keep}, "elapsed": round(time.time() - t, 2),
-                "model_info": {"dit_model": "ACE Music V1 Flash", "lm_model": None}}
+            yield dict(r, elapsed=round(time.time() - t, 1))
+
+
+# ---------- 스튜디오가 닫히면 Flash도 끄기 ----------
+def guard(port: int) -> subprocess.Popen:
+    """스튜디오가 끝나기를 기다렸다가 Flash를 끄는 도우미를 띄운다.
+
+    창을 닫거나 강제로 끝내면 서버 안의 종료 처리는 실행되지 않는다. 그래서 따로 띄운 프로그램이
+    통로(stdin)를 붙잡고 있다가, 스튜디오가 어떻게 끝나든 통로가 끊기면 Flash를 끈다.
+    """
+    return subprocess.Popen([sys.executable, str(Path(__file__).resolve()), str(port)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _studio_open(port: int) -> bool:
+    try:
+        return _call(port, "/api/health", timeout=5).get("service") == "AI Music Studio"
+    except (FlashError, AttributeError):
+        return False
+
+
+def _after_studio(port: int) -> str:
+    """다른 스튜디오가 열려 있으면 그대로 두고, 아니면 켜져 있거나 켜지는 중인 Flash를 끈다"""
+    flash, t, why = Flash(), time.time(), "켜져 있지 않음"
+    try:
+        starting = t - (setup.HOME / "start.log").stat().st_mtime < 300
+    except OSError:
+        starting = False
+    while True:
+        if _studio_open(port):
+            return "다른 스튜디오가 열려 있어 그대로 둠"
+        try:
+            if flash.find(wide=True):
+                flash.stop()
+                return "Flash를 껐음"
+        except FlashError as e:
+            why = str(e)
+        if time.time() - t > (60 if starting or why != "켜져 있지 않음" else 0):
+            return why
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    sys.stdin.buffer.read()                                # 스튜디오가 끝날 때까지 기다린다
+    result = _after_studio(int(sys.argv[1]))
+    if setup.HOME.is_dir():
+        (setup.HOME / "stop.log").write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 스튜디오가 닫힘: {result}\n", encoding="utf-8")

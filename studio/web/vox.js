@@ -63,7 +63,7 @@ async function voxPlay(key, url, title, sub, from = 0, auto = true) {
     return;
   }
   state.activeTrack = null;
-  ["btn-stage-reuse", "btn-stage-cover", "btn-stage-repaint", "btn-stage-vox"].forEach((id) => ($(id).disabled = true));
+  ["btn-stage-reuse", "btn-stage-vox"].forEach((id) => ($(id).disabled = true));
   $("btn-stage-download").classList.add("disabled");
   $("stage-title").textContent = title;
   $("stage-caption").textContent = sub;
@@ -199,7 +199,7 @@ function voxTapEnd(keep) {
 async function voxUse(ref, title, metas = {}) {
   setMode("vox");
   const per = { 3: 3, 6: 3 }[parseInt(metas.timesignature, 10)] || 4;
-  await voxRun("analyze", { ref, title, bpm_hint: metas.bpm || null, per });
+  await voxRun("analyze", { ref, title, bpm_hint: metas.score_bpm || metas.bpm || null, per });
 }
 
 async function voxUpload(file) {

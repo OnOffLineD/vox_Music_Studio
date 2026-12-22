@@ -5,24 +5,11 @@ body.vox-mode.vox-show-library #vox-panel { display: none; }
 body:not(.vox-mode) #vox-panel, body:not(.vox-mode) #vox-switch { display: none; }
 body.vox-mode #active-params-bar { display: none; }
 .mode-tab { white-space: nowrap; }
-.mode-tab[data-mode="vox"] { grid-column: 1 / -1; border-color: var(--border); }
-.mode-tab[data-mode="vox"].active { border-color: rgba(124, 92, 255, 0.48); }
 body.vox-mode #stage-lyrics-drawer { display: none; }
 body.vox-mode .waveform-container { height: 64px; }
 
-.ace-step-none { display: none; }
-body.no-ace-step .ace-step-none { display: block; }
-body.no-ace-step .ace-step-only, body.no-ace-step #engine-modal .modal-footer, body.no-ace-step .mode-tab[data-mode="cover"], body.no-ace-step .mode-tab[data-mode="repaint"], body.no-ace-step #btn-inspire-only, body.no-ace-step #btn-format-ai, body.no-ace-step #btn-stage-cover, body.no-ace-step #btn-stage-repaint { display: none; }
-body.no-ace-step .mode-tabs { grid-template-columns: repeat(2, 1fr); }
 .pill-button { font: inherit; font-size: 12px; color: inherit; cursor: pointer; }
 .pill-button:hover { border-color: var(--border-strong); }
-.engine-pick { display: flex; gap: 6px; }
-.engine-pick button { flex: 1; padding: 6px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-input); color: var(--text-muted); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-.engine-pick button small { font-weight: 400; margin-left: 6px; }
-.engine-pick button:disabled { opacity: 0.4; cursor: not-allowed; }
-.engine-pick button.active { color: var(--text); border-color: rgba(124, 92, 255, 0.6); background: rgba(124, 92, 255, 0.18); }
-.flash-box { border-top: 1px solid var(--border); }
-.flash-box h4 { margin: 0; font-size: 13.5px; }
 .flash-box a { color: var(--accent-2); }
 .vox-backings { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .vox-backing { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); }

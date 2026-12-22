@@ -698,9 +698,10 @@ def tool_score(project, backing=False):
         parts.setdefault(1, "intro")
     out = stem + ("_반주용.abc" if backing else ".abc")
     with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(score.write(notes, d["harmony"], d["bpm"], d["per"], bars, parts, vocal=not backing))
+        abc = score.write(notes, d["harmony"], d["bpm"], d["per"], bars, parts, vocal=not backing)
+        f.write(score.mute(abc) if backing else abc)
     sec = int(round(bars * d["per"] * 60 / d["bpm"]))
-    o = [f"악보 {os.path.basename(out)}: {d['bpm']} BPM {d['per']}/4, {bars}마디, {sec}초" + (", 노래는 쉼표로 비움" if backing else f", 음표 {len(notes)}개")]
+    o = [f"악보 {os.path.basename(out)}: {d['bpm']} BPM {d['per']}/4, {bars}마디, {sec}초" + (", 노래는 비우고 화음을 악기 음표로 적음" if backing else f", 음표 {len(notes)}개")]
     if not backing:
         t, ly = out[:-4] + "_ace_lyrics.txt", []
         for l in S["lines"]:

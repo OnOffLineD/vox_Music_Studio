@@ -1,12 +1,6 @@
-/* ACE Music V1 Flash: 엔진 고르기, 켜고 끄기. 켜는 것은 사용자가 눌렀을 때만 한다 */
+/* ACE Music V1 Flash: 켜고 끄기, 곡 만들기. 켜는 것은 사용자가 눌렀을 때만 한다 */
 
-const flash = { on: false, s: {}, engine: "ace-step" };
-
-try {
-  flash.engine = localStorage.getItem("studio-engine") === "flash" ? "flash" : "ace-step";
-} catch (err) {
-  /* 저장소를 못 쓰면 기본값 */
-}
+const flash = { on: false, s: {} };
 
 const flashSays = (s) =>
   s.running ? (s.readiness === "ready" ? (s.busy ? "곡을 만드는 중" : "켜짐") : "켜는 중") : s.starting ? "켜는 중" : s.installed ? "꺼짐" : s.program ? "설치가 덜 끝남" : "설치 안 됨";
@@ -26,25 +20,6 @@ async function flashRefresh() {
     : flash.on ? "켜져 있습니다. 쓰지 않을 때 끄면 그래픽 메모리가 돌아옵니다." : `${flashSays(s)}. 켜기 전에는 그래픽 메모리를 쓰지 않습니다.`;
   $("btn-flash-start").disabled = !s.installed || flash.on || s.starting;
   $("btn-flash-stop").disabled = !s.running;
-}
-
-function flashPick(name) {
-  flash.engine = name;
-  try {
-    localStorage.setItem("studio-engine", name);
-  } catch (err) {
-    /* 무시 */
-  }
-  flashDraw();
-}
-
-function flashDraw() {
-  const can = state.mode === "simple" || state.mode === "custom";
-  $("engine-pick").classList.toggle("hidden", !can);
-  document.querySelectorAll("#engine-pick [data-engine]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.engine === flash.engine);
-    b.setAttribute("aria-pressed", String(b.dataset.engine === flash.engine));
-  });
 }
 
 /** 켜져 있으면 true. 꺼져 있으면 물어보고 켠다 */
@@ -77,18 +52,18 @@ async function flashStart() {
   }
 }
 
-/** 생성 단추: Flash를 골랐을 때 */
+/** 생성 단추. 간편 탭은 연주곡만 만든다 */
 async function flashGenerate() {
   const simple = state.mode === "simple";
-  const instrumental = $(simple ? "simple-instrumental" : "instrumental-toggle").checked;
+  const instrumental = simple || $("instrumental-toggle").checked;
   const caption = $(simple ? "simple-query" : "caption-input").value.trim();
-  const lyrics = simple || instrumental ? "" : $("lyrics-input").value.trim();
+  const lyrics = instrumental ? "" : $("lyrics-input").value.trim();
   if (!caption) return showToast("어떤 곡인지 설명을 적어 주세요.", "error");
-  if (!instrumental && !lyrics) return showToast(simple ? "Flash로 노래를 만들려면 커스텀 탭에 가사를 적어 주세요. 연주곡은 여기서 바로 만들 수 있습니다." : "가사를 적거나 연주곡 모드를 켜 주세요.", "error", 6000);
+  if (!instrumental && !lyrics) return showToast("가사를 적거나 연주곡 모드를 켜 주세요.", "error");
   if (!(await flashEnsure())) return;
   const num = (id) => (parseFloat($(id).value) > 0 ? parseFloat($(id).value) : null);
   const body = {
-    engine: "flash", title: $(simple ? "simple-title" : "track-title").value.trim(), caption, lyrics, instrumental,
+    title: $(simple ? "simple-title" : "track-title").value.trim(), caption, lyrics, instrumental,
     vocal_language: instrumental ? "unknown" : $("meta-lang").value, duration: num(simple ? "simple-duration" : "meta-duration"), bpm: num(simple ? "simple-bpm" : "meta-bpm"),
     keyscale: simple ? "" : $("meta-key").value, timesignature: simple ? "" : $("meta-timesig").value,
     batch_size: simple ? 1 : parseInt($("meta-batch").value, 10) || 1, seed: simple ? -1 : parseInt($("adv-seed").value, 10), use_random_seed: simple || $("adv-random-seed").checked,
@@ -97,23 +72,29 @@ async function flashGenerate() {
   try {
     const { job_id } = await apiFetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const res = await pollJob(job_id);
-    await loadTracks();
     const id = res?.tracks?.[0]?.id;
+    await loadTracks();
     const made = state.tracks.find((t) => t.id === id); // 목록에서 다시 찾아야 악보가 있는지 안다
     if (made) selectTrack(made, true);
     showToast(`곡을 만들었습니다 (${res.elapsed}초).`, "success");
+    (res.notes || []).forEach((n) => showToast(n, "info", 14000));
   } catch (err) {
     showToast(err.message, "error", 9000);
+    loadTracks(); // 여러 곡 중 먼저 끝난 곡은 남아 있다
   } finally {
     flashRefresh();
   }
 }
 
 (function bindFlash() {
-  document.querySelectorAll("#engine-pick [data-engine]").forEach((b) => b.addEventListener("click", () => flashPick(b.dataset.engine)));
-  $("flash-pill").addEventListener("click", () => $("btn-open-engine-modal").click());
+  const modal = $("flash-modal");
+  const open = () => { flashRefresh(); modal.classList.remove("hidden"); };
+  $("flash-pill").addEventListener("click", open);
+  $("btn-open-flash").addEventListener("click", open);
+  $("btn-close-flash").addEventListener("click", () => modal.classList.add("hidden"));
+  modal.addEventListener("click", (e) => e.target === modal && modal.classList.add("hidden"));
   $("btn-flash-start").addEventListener("click", () => {
-    $("engine-modal").classList.add("hidden");
+    modal.classList.add("hidden");
     flashStart();
   });
   $("btn-flash-stop").addEventListener("click", async () => {

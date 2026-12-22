@@ -125,7 +125,6 @@ html, body {
 .dot-idle { background: #64748b; }
 .dot-ok { background: var(--success); box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
 .dot-warn { background: var(--warning); box-shadow: 0 0 8px rgba(245, 158, 11, 0.7); animation: pulse 1.3s infinite; }
-.dot-err { background: var(--danger); }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
@@ -160,7 +159,7 @@ html, body {
 /* Composer */
 .mode-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 8px;
   background: rgba(9, 11, 16, 0.65);
@@ -278,17 +277,6 @@ textarea {
   gap: 10px;
 }
 
-.field-inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.field-inline select {
-  width: auto;
-  padding: 6px 10px;
-}
-
 .toggle-chip {
   display: inline-flex;
   align-items: center;
@@ -360,32 +348,6 @@ textarea {
 }
 
 /* Dropzone & Source Audio */
-.dropzone {
-  border: 1.5px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 18px 12px;
-  text-align: center;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.02);
-  transition: all 0.15s ease;
-}
-
-.dropzone:hover, .dropzone.dragover {
-  border-color: var(--accent-2);
-  background: rgba(34, 211, 238, 0.06);
-}
-
-.dropzone-content {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
-}
-
-.dropzone-content span {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
 
 .source-bar {
   display: flex;
@@ -404,53 +366,6 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.source-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.sub-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.slider-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.slider-field small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.slider-header {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-}
-
-.repaint-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.mini-wave-wrap {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  cursor: crosshair;
 }
 
 #repaint-canvas {
@@ -1014,17 +929,12 @@ textarea:disabled {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
 
-.modal-header, .modal-footer {
+.modal-header {
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.modal-footer {
-  border-bottom: none;
-  border-top: 1px solid var(--border);
 }
 
 .modal-header h3 {
@@ -1037,15 +947,6 @@ textarea:disabled {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.gpu-summary {
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.28);
-  font-size: 12.5px;
-  color: #cffafe;
 }
 
 /* Toasts */

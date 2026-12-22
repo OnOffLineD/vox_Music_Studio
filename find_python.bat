@@ -1,10 +1,6 @@
 @echo off
-rem Sets VENV_PY to a Python that has everything the VOX studio needs.
+rem Sets VENV_PY to a Python that has everything the studio needs.
 set "VENV_PY="
-call :try "%~dp0..\engine\.venv\Scripts\python.exe"
-if defined VENV_PY exit /b 0
-call :try "%~dp0engine\.venv\Scripts\python.exe"
-if defined VENV_PY exit /b 0
 call :try "%~dp0.venv\Scripts\python.exe"
 if defined VENV_PY exit /b 0
 exit /b 1

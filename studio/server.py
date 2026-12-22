@@ -1,4 +1,4 @@
-"""AI Music Studio - FastAPI Web Server powered by ACE-Step 1.5."""
+"""AI Music Studio 서버. 곡은 ACE Music V1 Flash가, 보컬 초안은 voxdraft가 만든다."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 STUDIO_DIR = Path(__file__).resolve().parent
 if str(STUDIO_DIR) not in sys.path:
@@ -21,45 +21,26 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from engine_manager import EngineManager
-from flash import Flash
+from flash import Flash, guard
 from library import TrackLibrary
-from vox import make_router
+from vox import V, make_router
 
 PROJECT_ROOT = STUDIO_DIR.parent
 WEB_DIR = STUDIO_DIR / "web"
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+SONGS_DIR = PROJECT_ROOT / "songs"
+OLD_DIR = PROJECT_ROOT / "outputs"  # ACE-Step 때 만든 곡. 읽기만 한다
 UPLOADS_DIR = PROJECT_ROOT / "uploads"
 
-OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+SONGS_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
-# 시험판이면(engine이 바깥에 있으면) 기존 프로젝트의 곡을 읽기 전용으로 함께 보여 준다
-MAIN_OUTPUTS: Optional[Path] = None
-if not (PROJECT_ROOT / "engine").is_dir() and (PROJECT_ROOT.parent / "engine").is_dir():
-    MAIN_OUTPUTS = PROJECT_ROOT.parent / "outputs"
+app = FastAPI(title="AI Music Studio", version="2.0.0")
 
-app = FastAPI(title="AI Music Studio (ACE-Step 1.5)", version="1.0.0")
-
-engine = EngineManager()
-library = TrackLibrary(OUTPUTS_DIR, MAIN_OUTPUTS)
-
+library = TrackLibrary(SONGS_DIR, OLD_DIR if OLD_DIR.is_dir() else None)
 flash = Flash()
 
-
-def _close_flash() -> None:
-    """ACE-Step을 올리기 전에 Flash를 끈다. 그래픽 메모리에는 한 번에 하나만 둔다"""
-    s = flash.status()
-    if s["running"]:
-        if s["busy"]:
-            raise RuntimeError("Flash가 곡을 만드는 중입니다. 끝난 뒤 다시 눌러 주세요.")
-        flash.stop()
-
-
-engine.before_load = _close_flash
-
-# Single GPU worker so generation & init tasks execute cleanly without VRAM race
-gpu_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="acestep-gpu")
+# 그래픽 메모리를 쓰는 일은 한 번에 하나씩 한다
+gpu_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu")
 jobs_lock = threading.Lock()
 jobs: Dict[str, Dict[str, Any]] = {}
 
@@ -100,49 +81,25 @@ def _probe_audio_duration(file_path: str) -> Optional[float]:
         return None
 
 
+def _inside(base: Path, name: str) -> Optional[Path]:
+    """base 안에 있는 파일이면 그 경로"""
+    target = (base / name).resolve()
+    return target if base.resolve() in target.parents and target.is_file() else None
+
+
 def _resolve_audio_ref(ref: Optional[str]) -> Optional[str]:
-    """Resolve an uploaded file name, track_id, or absolute path safely inside project."""
-    if not ref:
-        return None
-    text = str(ref).strip()
+    """곡 ID, 올린 파일 이름, 프로젝트 안의 경로를 실제 파일로 바꾼다"""
+    text = str(ref or "").strip()
     if not text:
         return None
-
-    # Check if it is a track ID from library
     track = library.get_track(text)
     if track and Path(track["file_path"]).exists():
         return track["file_path"]
-
-    # Check uploads directory
-    upload_candidate = (UPLOADS_DIR / Path(text).name).resolve()
-    if upload_candidate.exists() and UPLOADS_DIR.resolve() in upload_candidate.parents:
-        return str(upload_candidate)
-
-    # Check outputs directory
-    output_candidate = (OUTPUTS_DIR / text.lstrip("/")).resolve()
-    if output_candidate.exists() and OUTPUTS_DIR.resolve() in output_candidate.parents:
-        return str(output_candidate)
-
-    # Direct existing path inside project root
-    direct = Path(text).resolve()
-    if direct.exists() and PROJECT_ROOT.resolve() in direct.parents:
-        return str(direct)
-
-    return None
+    hit = _inside(UPLOADS_DIR, Path(text).name) or _inside(SONGS_DIR, text.lstrip("/")) or _inside(OLD_DIR, text.lstrip("/")) or _inside(PROJECT_ROOT, text)
+    return str(hit) if hit else None
 
 
-# ----------------------------- Pydantic Schemas -----------------------------
-
-
-class InitEngineRequest(BaseModel):
-    dit_model: Optional[str] = None
-    lm_model: Optional[str] = None
-    init_lm: bool = True
-    lm_backend: Optional[str] = None
-    offload_to_cpu: Optional[bool] = None
-    offload_dit_to_cpu: Optional[bool] = None
-    quantization: Optional[str] = None
-    compile_model: Optional[bool] = None
+# ----------------------------- 요청 형식 -----------------------------
 
 
 class FlashStartRequest(BaseModel):
@@ -150,67 +107,18 @@ class FlashStartRequest(BaseModel):
 
 
 class GenerateRequest(BaseModel):
-    engine: str = "ace-step"  # ace-step | flash
     title: str = ""
-    task_type: str = "text2music"  # text2music | cover | repaint
     caption: str = ""
     lyrics: str = ""
     instrumental: bool = False
     vocal_language: str = "ko"
-    bpm: Optional[int] = None
+    bpm: Optional[int] = Field(default=None, ge=30, le=300)
     keyscale: str = ""
     timesignature: str = ""
-    duration: Optional[float] = None
+    duration: Optional[float] = Field(default=None, ge=1, le=600)  # 비우면 곡에 맞게 자동
     batch_size: int = Field(default=1, ge=1, le=4)
-    inference_steps: Optional[int] = None
-    guidance_scale: float = 7.0
     seed: int = -1
     use_random_seed: bool = True
-    shift: Optional[float] = None
-    infer_method: str = "ode"
-    thinking: bool = True
-    lm_temperature: float = 0.85
-    lm_cfg_scale: float = 2.0
-    use_cot_metas: bool = True
-    use_cot_caption: bool = True
-    use_cot_language: bool = True
-    audio_format: str = "flac"
-    enable_normalization: bool = True
-    normalization_db: float = -1.0
-    fade_in_duration: float = 0.0
-    fade_out_duration: float = 0.0
-    # Cover / Repaint / Reference
-    src_audio: Optional[str] = None
-    reference_audio: Optional[str] = None
-    audio_cover_strength: float = 0.5
-    cover_noise_strength: float = 0.2
-    repainting_start: float = 0.0
-    repainting_end: float = -1.0
-    repaint_mode: str = "balanced"
-    repaint_strength: float = 0.5
-    repaint_wav_crossfade_sec: float = 0.0
-
-
-class InspirationRequest(BaseModel):
-    query: str
-    instrumental: bool = False
-    vocal_language: Optional[str] = "ko"
-    temperature: float = 0.85
-
-
-class FormatPromptRequest(BaseModel):
-    caption: str = ""
-    lyrics: str = ""
-    bpm: Optional[int] = None
-    duration: Optional[float] = None
-    keyscale: str = ""
-    timesignature: str = ""
-    language: str = ""
-    temperature: float = 0.85
-
-
-class AnalyzeRequest(BaseModel):
-    audio_ref: str
 
 
 class TrackUpdateRequest(BaseModel):
@@ -218,65 +126,12 @@ class TrackUpdateRequest(BaseModel):
     favorite: Optional[bool] = None
 
 
-# ----------------------------- API Endpoints -----------------------------
+# ----------------------------- Flash -----------------------------
 
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    return {"ok": True, "service": "AI Music Studio", "engine": "ACE-Step 1.5"}
-
-
-@app.get("/api/status")
-def get_status() -> Dict[str, Any]:
-    with jobs_lock:
-        active_jobs = [
-            dict(j) for j in jobs.values() if j["status"] in ("queued", "running")
-        ]
-    return {
-        "engine": engine.get_status(),
-        "active_jobs": active_jobs,
-    }
-
-
-@app.post("/api/engine/init")
-def init_engine_endpoint(req: InitEngineRequest) -> Dict[str, Any]:
-    job = _create_job("init", f"엔진 초기화 ({req.dit_model or engine.current_dit_model})")
-
-    def _run() -> None:
-        _update_job(job["id"], status="running", progress=0.1, stage="모델 초기화 시작...")
-        res = engine.initialize(
-            dit_model=req.dit_model,
-            lm_model=req.lm_model,
-            init_lm=req.init_lm,
-            lm_backend=req.lm_backend,
-            offload_to_cpu=req.offload_to_cpu,
-            offload_dit_to_cpu=req.offload_dit_to_cpu,
-            quantization=req.quantization,
-            compile_model=req.compile_model,
-        )
-        if res.get("success"):
-            _update_job(
-                job["id"],
-                status="completed",
-                progress=1.0,
-                stage=res.get("message", "초기화 완료"),
-                result=res.get("status"),
-            )
-        else:
-            _update_job(
-                job["id"],
-                status="failed",
-                stage="초기화 실패",
-                error=res.get("message", "알 수 없는 오류"),
-            )
-
-    gpu_executor.submit(_run)
-    return {"job_id": job["id"], "status": "queued"}
-
-
-@app.post("/api/engine/unload")
-def unload_engine_endpoint() -> Dict[str, Any]:
-    return engine.unload()
+    return {"ok": True, "service": "AI Music Studio", "engine": "ACE Music V1 Flash"}
 
 
 @app.get("/api/flash/status")
@@ -291,9 +146,6 @@ def flash_start(req: FlashStartRequest) -> Dict[str, Any]:
     def _run() -> None:
         _update_job(job["id"], status="running", progress=0.03, stage="Flash를 켜는 중...")
         try:
-            if engine.dit_initialized or engine.lm_initialized:
-                _update_job(job["id"], stage="ACE-Step을 그래픽 메모리에서 내리는 중...")
-                engine.unload()
             res = flash.start(req.mode, lambda p, s: _update_job(job["id"], progress=p, stage=s))
             _update_job(job["id"], status="completed", progress=1.0, stage="Flash 준비 완료", result=res)
         except Exception as exc:
@@ -311,172 +163,82 @@ def flash_stop() -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+# ----------------------------- 곡 만들기 -----------------------------
+
+
+def _score_facts(audio_path: str) -> Dict[str, float]:
+    """곡과 함께 나온 악보의 빠르기와 길이"""
+    try:
+        s = V.score.read(Path(audio_path).with_suffix(".abc").read_text(encoding="utf-8"))
+        return {"bpm": s["bpm"], "seconds": s["length"] / V.score.TPQ * 60 / s["bpm"]}
+    except (OSError, ValueError, ZeroDivisionError):
+        return {}
+
+
+def _notes(req: GenerateRequest, bpm: Any, duration: Optional[float], score: Dict[str, float]) -> List[str]:
+    """요청과 다르게 나온 점. 만든 뒤 화면에서 알려 준다"""
+    out = []
+    if score and bpm and abs(score["bpm"] / float(bpm) - 1) > 0.03:
+        out.append(f"곡 설정은 BPM {bpm}인데 악보는 {score['bpm']:g}입니다. 들어 보고 빠르기가 다르면 다시 만들어 주세요.")
+    if score and req.duration and duration and score["seconds"] > duration * 1.15:
+        out.append(f"악보는 약 {score['seconds']:.0f}초인데 길이를 {req.duration:g}초로 정해 중간에 끊겼습니다. 길이를 비우면 끝까지 만듭니다.")
+    return out
+
+
 @app.post("/api/generate")
 def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
-    payload = req.model_dump()
-    if req.engine == "flash":
-        if req.task_type != "text2music":
-            raise HTTPException(status_code=400, detail="커버와 구간 재작곡은 ACE-Step으로 만들어 주세요.")
-        if not req.caption.strip():
-            raise HTTPException(status_code=400, detail="어떤 곡인지 설명을 적어 주세요.")
-        if not flash.status()["running"]:
-            raise HTTPException(status_code=409, detail="Flash가 꺼져 있습니다. '모델 / 엔진 설정'에서 켜 주세요.")
+    if not req.caption.strip():
+        raise HTTPException(status_code=400, detail="어떤 곡인지 설명을 적어 주세요.")
+    if not flash.status()["running"]:
+        raise HTTPException(status_code=409, detail="Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
 
-    # Validate & resolve audio references for cover/repaint/reference
-    if payload.get("src_audio"):
-        resolved_src = _resolve_audio_ref(payload["src_audio"])
-        if not resolved_src:
-            raise HTTPException(status_code=400, detail="소스 오디오 파일을 찾을 수 없습니다.")
-        payload["src_audio"] = resolved_src
-    elif payload["task_type"] in ("cover", "repaint"):
-        raise HTTPException(status_code=400, detail=f"{payload['task_type']} 모드에는 소스 오디오가 필요합니다.")
-
-    if payload.get("reference_audio"):
-        resolved_ref = _resolve_audio_ref(payload["reference_audio"])
-        if not resolved_ref:
-            raise HTTPException(status_code=400, detail="레퍼런스 오디오 파일을 찾을 수 없습니다.")
-        payload["reference_audio"] = resolved_ref
-
-    label = req.title.strip() or (req.caption[:36] + ("..." if len(req.caption) > 36 else "")) or "새 트랙 생성"
+    payload = dict(req.model_dump(), engine="flash")
+    label = req.title.strip() or (req.caption[:36] + ("..." if len(req.caption) > 36 else ""))
     job = _create_job("generate", label)
 
     def _run() -> None:
         try:
-            _update_job(job["id"], status="running", progress=0.05, stage="엔진 준비 중...")
-            batch_folder = OUTPUTS_DIR / f"gen_{time.strftime('%Y%m%d_%H%M%S')}_{job['id'][:6]}"
+            t = time.time()
+            _update_job(job["id"], status="running", progress=0.02, stage="Flash에 요청하는 중...")
+            folder = SONGS_DIR / f"gen_{time.strftime('%Y%m%d_%H%M%S')}_{job['id'][:6]}"
+            title = req.title.strip() or req.caption.split(",")[0].strip()[:40]
+            made, notes = [], []
 
             def _on_progress(val: float, desc: str) -> None:
-                _update_job(
-                    job["id"],
-                    progress=max(0.05, min(0.98, val)),
-                    stage=desc or "오디오 생성 중...",
-                )
+                _update_job(job["id"], progress=max(0.02, min(0.98, val)), stage=desc)
 
-            maker = flash if req.engine == "flash" else engine
-            gen_res = maker.generate(payload, save_dir=batch_folder, progress_cb=_on_progress)
-
-            saved_tracks = []
-            lm_meta = gen_res.get("extra_outputs", {}).get("lm_metadata", {}) or {}
-            base_title = req.title.strip()
-            for idx, audio_item in enumerate(gen_res.get("audios", [])):
-                audio_path = audio_item.get("path")
-                if not audio_path or not Path(audio_path).exists():
-                    continue
-                item_params = audio_item.get("params") or {}
-                seed_val = item_params.get("seed")
-                dur_sec = _probe_audio_duration(audio_path)
-
-                track_title = base_title or (
-                    (req.caption.split(",")[0].strip()[:40]) if req.caption.strip() else "AI Track"
-                )
-                if len(gen_res.get("audios", [])) > 1:
-                    track_title = f"{track_title} #{idx + 1}"
-
+            for song in flash.generate(payload, folder, _on_progress):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
+                meta, score = song["meta"], _score_facts(song["path"])
+                duration, bpm = _probe_audio_duration(song["path"]), meta.get("bpm") or req.bpm
+                lang = meta.get("language")
+                found = _notes(req, bpm, duration, score)
                 metas = {
-                    "bpm": lm_meta.get("bpm") or req.bpm,
-                    "keyscale": lm_meta.get("keyscale") or req.keyscale,
-                    "timesignature": lm_meta.get("timesignature") or req.timesignature,
-                    "vocal_language": lm_meta.get("vocal_language") or req.vocal_language,
-                    "elapsed": gen_res.get("elapsed"),
+                    "bpm": bpm,
+                    "score_bpm": score.get("bpm"),
+                    "keyscale": meta.get("keyscale") or req.keyscale,
+                    "timesignature": meta.get("timesignature") or req.timesignature,
+                    "vocal_language": "unknown" if req.instrumental else lang if lang not in (None, "", "unknown", "zxx") else req.vocal_language,
+                    "elapsed": song["elapsed"],
+                    "notes": found,
                 }
-                track = library.add_track(
-                    file_path=audio_path,
-                    title=track_title,
-                    caption=lm_meta.get("caption") or req.caption,
+                made.append(library.add_track(
+                    file_path=song["path"],
+                    title=f"{title} #{len(made) + 1}" if req.batch_size > 1 else title,
+                    caption=req.caption,
                     lyrics=req.lyrics,
-                    task_type=req.task_type,
+                    task_type="text2music",
                     params=payload,
                     metas=metas,
-                    model_info=gen_res.get("model_info", {}),
-                    duration_sec=dur_sec,
-                    seed=seed_val,
-                )
-                saved_tracks.append(track)
-
-            _update_job(
-                job["id"],
-                status="completed",
-                progress=1.0,
-                stage=f"완료 ({gen_res.get('elapsed')}초 소요)",
-                result={"tracks": saved_tracks, "elapsed": gen_res.get("elapsed")},
-            )
+                    model_info={"dit_model": "ACE Music V1 Flash", "lm_model": None},
+                    duration_sec=duration,
+                    seed=song["seed"],
+                    flash_id=song["id"],
+                ))
+                notes += [n for n in found if n not in notes]
+            elapsed = round(time.time() - t, 1)
+            _update_job(job["id"], status="completed", progress=1.0, stage=f"완료 ({elapsed}초)", result={"tracks": made, "elapsed": elapsed, "notes": notes})
         except Exception as exc:
             _update_job(job["id"], status="failed", stage="생성 실패", error=str(exc))
-
-    gpu_executor.submit(_run)
-    return {"job_id": job["id"], "status": "queued"}
-
-
-@app.post("/api/ai/inspire")
-def inspire_endpoint(req: InspirationRequest) -> Dict[str, Any]:
-    if not req.query.strip():
-        raise HTTPException(status_code=400, detail="음악 아이디어를 입력해주세요.")
-    job = _create_job("inspire", f"AI 작곡 기획: {req.query[:28]}")
-
-    def _run() -> None:
-        try:
-            _update_job(job["id"], status="running", progress=0.2, stage="5Hz LM으로 곡 구조·가사·스타일 생성 중...")
-            res = engine.create_inspiration(
-                query=req.query,
-                instrumental=req.instrumental,
-                vocal_language=req.vocal_language,
-                temperature=req.temperature,
-            )
-            _update_job(job["id"], status="completed", progress=1.0, stage="완료", result=res)
-        except Exception as exc:
-            _update_job(job["id"], status="failed", stage="실패", error=str(exc))
-
-    gpu_executor.submit(_run)
-    return {"job_id": job["id"], "status": "queued"}
-
-
-@app.post("/api/ai/format")
-def format_prompt_endpoint(req: FormatPromptRequest) -> Dict[str, Any]:
-    job = _create_job("format", "AI 프롬프트·메타데이터 확장")
-
-    def _run() -> None:
-        try:
-            _update_job(job["id"], status="running", progress=0.2, stage="5Hz LM으로 프롬프트 다듬는 중...")
-            user_meta: Dict[str, Any] = {}
-            if req.bpm:
-                user_meta["bpm"] = req.bpm
-            if req.duration:
-                user_meta["duration"] = req.duration
-            if req.keyscale:
-                user_meta["keyscale"] = req.keyscale
-            if req.timesignature:
-                user_meta["timesignature"] = req.timesignature
-            if req.language and req.language != "unknown":
-                user_meta["language"] = req.language
-
-            res = engine.format_prompt(
-                caption=req.caption,
-                lyrics=req.lyrics,
-                user_metadata=user_meta or None,
-                temperature=req.temperature,
-            )
-            _update_job(job["id"], status="completed", progress=1.0, stage="완료", result=res)
-        except Exception as exc:
-            _update_job(job["id"], status="failed", stage="실패", error=str(exc))
-
-    gpu_executor.submit(_run)
-    return {"job_id": job["id"], "status": "queued"}
-
-
-@app.post("/api/ai/analyze")
-def analyze_audio_endpoint(req: AnalyzeRequest) -> Dict[str, Any]:
-    resolved = _resolve_audio_ref(req.audio_ref)
-    if not resolved:
-        raise HTTPException(status_code=400, detail="분석할 오디오 파일을 찾을 수 없습니다.")
-    job = _create_job("analyze", f"오디오 분석: {Path(resolved).name}")
-
-    def _run() -> None:
-        try:
-            _update_job(job["id"], status="running", progress=0.2, stage="오디오 코드 추출 및 AI 분석 중...")
-            res = engine.analyze_audio(resolved)
-            _update_job(job["id"], status="completed", progress=1.0, stage="분석 완료", result=res)
-        except Exception as exc:
-            _update_job(job["id"], status="failed", stage="분석 실패", error=str(exc))
 
     gpu_executor.submit(_run)
     return {"job_id": job["id"], "status": "queued"}
@@ -488,13 +250,10 @@ def get_job(job_id: str) -> Dict[str, Any]:
         job = jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
-        snapshot = dict(job)
-    # Include latest live engine init stage while initializing
-    if snapshot["kind"] == "init" and snapshot["status"] == "running":
-        snapshot["stage"] = engine.init_stage
-    elif snapshot["status"] == "running" and engine.initializing:
-        snapshot["stage"] = f"모델 준비 중: {engine.init_stage}"
-    return snapshot
+        return dict(job)
+
+
+# ----------------------------- 파일과 라이브러리 -----------------------------
 
 
 @app.post("/api/upload")
@@ -528,7 +287,7 @@ def list_tracks(
 
 def _refuse_readonly(track_id: str) -> None:
     if (library.get_track(track_id) or {}).get("readonly"):
-        raise HTTPException(status_code=403, detail="기존 스튜디오의 곡은 시험판에서 바꾸거나 지울 수 없습니다.")
+        raise HTTPException(status_code=403, detail="ACE-Step으로 만든 이전 곡은 읽기 전용입니다.")
 
 
 @app.patch("/api/tracks/{track_id}")
@@ -549,19 +308,17 @@ def delete_track(track_id: str) -> Dict[str, Any]:
 
 
 @app.get("/api/audio/{file_path:path}")
-def serve_output_audio(file_path: str) -> FileResponse:
-    for base in (OUTPUTS_DIR, MAIN_OUTPUTS):
-        if base:
-            target = (base / file_path).resolve()
-            if base.resolve() in target.parents and target.is_file():
-                return FileResponse(target)
-    raise HTTPException(status_code=404, detail="오디오 파일을 찾을 수 없습니다.")
+def serve_song(file_path: str) -> FileResponse:
+    target = _inside(SONGS_DIR, file_path) or _inside(OLD_DIR, file_path)
+    if not target:
+        raise HTTPException(status_code=404, detail="오디오 파일을 찾을 수 없습니다.")
+    return FileResponse(target)
 
 
 @app.get("/api/uploads/{filename}")
 def serve_uploaded_audio(filename: str) -> FileResponse:
-    target = (UPLOADS_DIR / Path(filename).name).resolve()
-    if UPLOADS_DIR.resolve() not in target.parents or not target.exists():
+    target = _inside(UPLOADS_DIR, Path(filename).name)
+    if not target:
         raise HTTPException(status_code=404, detail="업로드된 오디오 파일을 찾을 수 없습니다.")
     return FileResponse(target)
 
@@ -571,7 +328,7 @@ def serve_uploaded_audio(filename: str) -> FileResponse:
 app.include_router(make_router(PROJECT_ROOT / "vox_projects", _resolve_audio_ref, _create_job, _update_job, flash.song, gpu_executor))
 
 
-# ----------------------------- Static Web Frontend -----------------------------
+# ----------------------------- 화면 -----------------------------
 
 if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
@@ -597,5 +354,9 @@ if __name__ == "__main__":
 
     port = int(os.environ.get("STUDIO_PORT", "7880"))
     host = os.environ.get("STUDIO_HOST", "127.0.0.1")
-    print(f"\n[AI Music Studio] ACE-Step 1.5 server running at http://{host}:{port}\n")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    print(f"\n[AI Music Studio] http://{host}:{port}\n")
+    watcher = guard(port)
+    try:
+        uvicorn.run(app, host=host, port=port, log_level="info")
+    finally:
+        watcher.stdin.close()  # 만들던 곡이 있어도 기다리지 않고 바로 Flash를 끈다

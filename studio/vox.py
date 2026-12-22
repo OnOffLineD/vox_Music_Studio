@@ -658,7 +658,9 @@ def make_router(
             sec = int(re.search(r"(\d+)초", text)[1])  # type: ignore[index]
             abc = (d / f"{req.name}_반주용.abc").read_text(encoding="utf-8")
             if src and (d / ORIG / src).exists():           # Flash가 쓴 악보면 악기 성부도 살린다
-                abc = V.score.mute((d / ORIG / src).read_text(encoding="utf-8-sig", errors="replace"))
+                t = (d / ORIG / src).read_text(encoding="utf-8-sig", errors="replace")
+                if V.score.read(t)["chords"] and re.search(r"^V:\s*Ins", t, re.M):
+                    abc = V.score.mute(t)
             return abc, sec
 
         def _run() -> None:

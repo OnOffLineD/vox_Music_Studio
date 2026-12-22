@@ -14,14 +14,14 @@ from typing import Any, Dict, List, Optional
 class TrackLibrary:
     """Thread-safe JSON-backed library for generated audio tracks."""
 
-    def __init__(self, outputs_dir: Path, main_dir: Optional[Path] = None) -> None:
-        self.outputs_dir = Path(outputs_dir)
-        self.outputs_dir.mkdir(parents=True, exist_ok=True)
-        self.index_path = self.outputs_dir / "library.json"
+    def __init__(self, songs_dir: Path, old_dir: Optional[Path] = None) -> None:
+        self.songs_dir = Path(songs_dir)
+        self.songs_dir.mkdir(parents=True, exist_ok=True)
+        self.index_path = self.songs_dir / "library.json"
         self._lock = threading.Lock()
         self._tracks: List[Dict[str, Any]] = self._load()
-        self.main_dir = main_dir  # 시험판: 기존 라이브러리는 읽기만 한다
-        self._main_cache: tuple = (None, [])
+        self.old_dir = old_dir  # ACE-Step 때 만든 곡. 읽기만 한다
+        self._old_cache: tuple = (None, [])
 
     def _load(self) -> List[Dict[str, Any]]:
         if not self.index_path.exists():
@@ -29,26 +29,26 @@ class TrackLibrary:
         try:
             with open(self.index_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, list):
-                return data
+            if isinstance(data, list):  # 폴더를 옮겨도 열리도록 실제 위치는 읽을 때 정한다
+                return [dict(t, file_path=str(self.songs_dir / t["rel_path"])) if t.get("rel_path") else t for t in data]
         except Exception:
             pass
         return []
 
-    def _main_tracks(self) -> List[Dict[str, Any]]:
-        """기존 프로젝트의 곡. 파일을 고치지 않고 바뀌었을 때만 다시 읽는다"""
-        if not self.main_dir:
+    def _old_tracks(self) -> List[Dict[str, Any]]:
+        """이전 곡. 파일을 고치지 않고 바뀌었을 때만 다시 읽는다"""
+        if not self.old_dir:
             return []
-        index = self.main_dir / "library.json"
+        index = self.old_dir / "library.json"
         try:
             stamp = index.stat().st_mtime
-            if stamp != self._main_cache[0]:
+            if stamp != self._old_cache[0]:
                 data = json.loads(index.read_text(encoding="utf-8"))
-                rows = [dict(t, file_path=str(self.main_dir / t["rel_path"]), readonly=True) for t in data if t.get("rel_path")]
-                self._main_cache = (stamp, rows)
+                rows = [dict(t, file_path=str(self.old_dir / t["rel_path"]), readonly=True) for t in data if t.get("rel_path")]
+                self._old_cache = (stamp, rows)
         except (OSError, ValueError, TypeError):
             pass
-        return list(self._main_cache[1])
+        return list(self._old_cache[1])
 
     def _save(self) -> None:
         tmp_path = self.index_path.with_suffix(".tmp")
@@ -69,8 +69,9 @@ class TrackLibrary:
         model_info: Dict[str, Any],
         duration_sec: Optional[float] = None,
         seed: Optional[int] = None,
+        flash_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        rel_path = Path(file_path).resolve().relative_to(self.outputs_dir.resolve()).as_posix()
+        rel_path = Path(file_path).resolve().relative_to(self.songs_dir.resolve()).as_posix()
         track_id = uuid.uuid4().hex[:12]
         item = {
             "id": track_id,
@@ -86,6 +87,7 @@ class TrackLibrary:
             "model_info": model_info,
             "duration": duration_sec,
             "seed": seed,
+            "flash_id": flash_id,  # Flash에 저장된 원본(ace_music/songs/versions)의 ID
             "favorite": False,
             "created_at": time.time(),
         }
@@ -97,7 +99,7 @@ class TrackLibrary:
     def list_tracks(self, search: str = "", favorite_only: bool = False) -> List[Dict[str, Any]]:
         with self._lock:
             items = list(self._tracks)
-        items = sorted(items + self._main_tracks(), key=lambda t: -(t.get("created_at") or 0))
+        items = sorted(items + self._old_tracks(), key=lambda t: -(t.get("created_at") or 0))
         result = []
         q = search.strip().lower()
         for item in items:
@@ -124,7 +126,7 @@ class TrackLibrary:
             for item in self._tracks:
                 if item["id"] == track_id:
                     return dict(item)
-        return next((dict(t) for t in self._main_tracks() if t["id"] == track_id), None)
+        return next((dict(t) for t in self._old_tracks() if t["id"] == track_id), None)
 
     def update_track(
         self, track_id: str, *, title: Optional[str] = None, favorite: Optional[bool] = None

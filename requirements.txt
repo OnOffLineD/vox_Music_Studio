@@ -1,4 +1,4 @@
-# AI_Music_Studio의 engine 환경과 같은 버전
+# setup_pc.bat이 .venv에 설치하는 패키지
 fastapi==0.128.0
 starlette==0.50.0
 uvicorn==0.40.0

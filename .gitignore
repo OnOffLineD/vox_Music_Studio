@@ -8,8 +8,12 @@ engine/
 
 # 사용자의 작업물과 생성물: 음원이 커서 저장소에 넣지 않는다
 outputs/
+songs/
 uploads/
 vox_projects/
+
+# 정리하기 전 사본
+/보관_*/
 
 # 파이썬과 임시 파일
 __pycache__/
