@@ -1,0 +1,22 @@
+# 실행 환경: setup_pc.bat, install_flash.bat이 PC마다 새로 만든다
+.venv/
+python/
+tools/
+cache/
+ace_music/
+engine/
+
+# 사용자의 작업물과 생성물: 음원이 커서 저장소에 넣지 않는다
+outputs/
+uploads/
+vox_projects/
+
+# 파이썬과 임시 파일
+__pycache__/
+*.py[cod]
+*.tmp
+*.log
+
+# 개인 설정
+.claude/settings.local.json
+.env

@@ -1,0 +1,398 @@
+"""반주 분석: BPM, 박, 첫 박, 조성, 화음, 구간. numpy/scipy 만 사용."""
+import os, shutil, subprocess
+import numpy as np
+from scipy.io import wavfile
+from scipy.signal import stft, savgol_filter, resample_poly
+
+SR = 44100          # 작업 샘플레이트
+LR = 22050          # 분석 샘플레이트
+HOP = 220           # 약 10ms
+NAMES = "C C# D Eb E F F# G Ab A Bb B".split()
+FLAT = "C Db D Eb E F Gb G Ab A Bb B".split()
+SHARP = "C C# D D# E F F# G G# A A# B".split()
+
+
+class UserError(Exception):
+    """사용자가 고칠 수 있는 문제. 메시지만 그대로 보여준다."""
+
+
+# ---------- 읽기 ----------
+def load(path):
+    if not os.path.isfile(path):
+        raise UserError(f"파일이 없습니다: {path}")
+    x = None
+    if path.lower().endswith((".wav", ".flac", ".mp3", ".ogg")):  # soundfile이 있으면 ffmpeg 없이 읽는다
+        try:
+            import soundfile
+            x, sr = soundfile.read(path, dtype="float32", always_2d=True)
+        except Exception:                                         # 없거나 못 읽는 파일이면 아래 방법으로
+            x = None
+    ff = shutil.which("ffmpeg")
+    if x is None and ff:
+        r = subprocess.run([ff, "-v", "error", "-nostdin", "-i", path, "-vn", "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"],
+                           capture_output=True, stdin=subprocess.DEVNULL)
+        if r.returncode or not r.stdout:
+            raise UserError(f"오디오를 읽지 못했습니다: {os.path.basename(path)}")
+        return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
+    if x is None:
+        if not path.lower().endswith(".wav"):
+            raise UserError("이 파일을 읽으려면 ffmpeg가 필요합니다. 설치하거나 wav로 바꿔 주세요.")
+        sr, x = wavfile.read(path)
+        x = x.astype(np.float32) / (np.iinfo(x.dtype).max if np.issubdtype(x.dtype, np.integer) else 1)
+    x = np.column_stack([x, x]) if x.ndim == 1 else x[:, :2]
+    if sr != SR:
+        g = np.gcd(sr, SR)
+        x = resample_poly(x, SR // g, sr // g, axis=0).astype(np.float32)
+    return x
+
+
+def load_mix(paths):
+    out = None
+    for p in paths:
+        x = load(p)
+        if out is None:
+            out = x
+        else:
+            n = max(len(out), len(x))
+            out = np.pad(out, ((0, n - len(out)), (0, 0))) + np.pad(x, ((0, n - len(x)), (0, 0)))
+    if len(out) < 8 * SR:
+        raise UserError("반주가 너무 짧습니다(8초 이상 필요).")
+    return out
+
+
+# ---------- 박 ----------
+def _norm(e, win):
+    k = np.ones(win) / win
+    return e / (np.sqrt(np.convolve(e ** 2, k, "same")) + .15 * e.std() + 1e-9)
+
+
+def onset_env(mono):
+    f, t, Z = stft(mono, LR, nperseg=1024, noverlap=1024 - HOP, boundary=None, padded=False)
+    P = np.abs(Z)
+    fps = LR / HOP
+    total = 0
+    for lo, hi in ((0, 160), (160, 900), (900, 4000), (4000, 11025)):
+        M = np.log1p(300 * P[(f >= lo) & (f < hi)])
+        d = np.concatenate([[0], np.maximum(0, np.diff(M, axis=1)).mean(0)])
+        d = np.maximum(0, d - np.convolve(d, np.ones(41) / 41, "same"))
+        if d.std() > 1e-5:
+            total = total + _norm(d, int(6 * fps)) * (1.3 if lo == 0 else 1)
+    if np.isscalar(total):
+        raise UserError("소리가 거의 없어 박자를 찾지 못했습니다.")
+    return total, t[0] + np.arange(len(total)) / fps, fps
+
+
+def tempo(e, fps, lo=60, hi=185):
+    """짧은 창마다 자기상관을 구해 합친다(조금씩 빨라지는 곡에도 견디게)."""
+    W = int(12 * fps)
+    L = int(60 * fps / lo * 4) + 4
+    acc = np.zeros(L)
+    for s in range(0, max(1, len(e) - W), W // 2):
+        x = e[s:s + W] - e[s:s + W].mean()
+        F = np.fft.rfft(x, 2 * W)
+        a = np.fft.irfft(np.abs(F) ** 2)[:L]
+        acc += a / (a[0] + 1e-9)
+    bpms = np.arange(lo, hi, .25)
+    lag = 60 * fps / bpms
+    q = np.arange(L)
+    s = sum(w * np.interp(lag * m, q, acc) for m, w in ((1, 1), (2, .8), (4, .7)))
+    s = s * np.exp(-.5 * (np.log2(bpms / 112) / .62) ** 2)
+    best = bpms[s.argmax()]
+    alt = [b for b in (best / 2, best * 2) if 45 <= b <= 220]
+    return float(best), [round(float(a)) for a in alt]
+
+
+def track(e, fps, bpm, tight=350):
+    P = 60 * fps / bpm
+    n = len(e)
+    g = np.exp(-.5 * (np.arange(-6, 7) / 2) ** 2)
+    s = np.convolve(e, g / g.sum(), "same")
+    lags = np.arange(int(P * .8), int(P * 1.25) + 2)
+    pen = -tight * np.log(lags / P) ** 2
+    C, B = np.zeros(n), np.full(n, -1)
+    for i in range(n):
+        C[i] = s[i]
+        if i >= lags[-1]:
+            c = C[i - lags] + pen
+            j = c.argmax()
+            C[i] += c[j]
+            B[i] = i - lags[j]
+    i = n - int(P) + int(C[-int(P):].argmax())
+    o = []
+    while i >= 0:
+        o.append(i)
+        i = B[i]
+    return np.array(o[::-1])
+
+
+# ---------- 화성 ----------
+def chroma(mono):
+    f, t, Z = stft(mono, LR, nperseg=4096, noverlap=4096 - 1102, boundary=None, padded=False)
+    P = np.abs(Z)
+    k = (f > 60) & (f < 1800)
+    P, f = P[k], f[k]
+    floor = np.stack([np.roll(P, s, 0) for s in (-6, -4, 4, 6)]).mean(0)   # 타악기처럼 넓게 퍼진 소리 제거
+    T = np.maximum(0, P - 1.6 * floor)
+    m = 12 * np.log2(f / 440) + 69
+    pc = np.round(m).astype(int) % 12
+    w = np.exp(-((m - np.round(m)) / .25) ** 2)[:, None]
+    C = np.array([(T * w)[pc == c].sum(0) for c in range(12)])
+    bass = np.array([(T * w)[(pc == c) & (f < 220)].sum(0) for c in range(12)])
+    return C, bass, t
+
+
+MAJ = np.array([0, 2, 4, 5, 7, 9, 11])
+TRIADS = [(0, ""), (2, "m"), (4, "m"), (5, ""), (7, ""), (9, "m")]
+
+
+def _viterbi(U, stay, move):
+    n, k = U.shape
+    c, back = U[0].copy(), []
+    for i in range(1, n):
+        T = c[:, None] - np.where(np.eye(k, dtype=bool), stay, move)
+        back.append(T.argmax(0))
+        c = T.max(0) + U[i]
+    j = int(c.argmax())
+    p = [j]
+    for b in back[::-1]:
+        j = int(b[j])
+        p.append(j)
+    return p[::-1]
+
+
+def harmony(C, B, t, edges):
+    """edges: 반 마디 경계(초). 반환: 반 마디마다 (조 이름표, 음계, 화음 이름, 화음 구성음), 화음 정보가 있는지"""
+    n = len(edges) - 1
+    X, Y = np.zeros((n, 12)), np.zeros((n, 12))
+    for i in range(n):
+        z = (t >= edges[i]) & (t < edges[i + 1])
+        if z.any():
+            X[i], Y[i] = C[:, z].mean(1), B[:, z].mean(1)
+    lev = X.sum(1)
+    ok = lev > .08 * np.percentile(lev, 80) if lev.max() > 0 else np.zeros(n, bool)
+    unit = lambda M: np.sqrt(M) / (np.linalg.norm(np.sqrt(M), axis=1, keepdims=True) + 1e-9)
+    X, Y = unit(X) * ok[:, None], unit(Y) * ok[:, None]
+    # 조: 8마디 창 + 잘 바뀌지 않게
+    S = np.array([[1. if (p - k) % 12 in MAJ else 0 for p in range(12)] for k in range(12)])
+    TON = np.array([[.35 if (p - k) % 12 in (0, 7, 9, 4) else 0 for p in range(12)] for k in range(12)])
+    K = X @ (S + TON).T
+    key = _viterbi(K - K.mean(1, keepdims=True), 0, 2.2)
+    chords = []
+    cand = [((k + r) % 12, q) for k in range(12) for r, q in TRIADS]
+    cand = sorted(set(cand))
+    V = np.zeros((len(cand), 12))
+    for i, (r, q) in enumerate(cand):
+        V[i, [r, (r + (3 if q else 4)) % 12, (r + 7) % 12]] = (1.1, .9, 1.)
+    V /= np.linalg.norm(V, axis=1, keepdims=True)
+    root = np.array([[Y[i, r] for r, _ in cand] for i in range(n)])
+    U = X @ V.T + .35 * root
+    for i in range(n):
+        dia = {((key[i] + r) % 12, q) for r, q in TRIADS}
+        U[i] += [0 if c in dia else -.6 for c in cand]
+    path = _viterbi(U * 4, 0, .5)
+    out = []
+    for i in range(n):
+        r, q = cand[path[i]]
+        out.append(dict(key=int(key[i]), scale=[int((key[i] + s) % 12) for s in MAJ], chord=(FLAT if key[i] in (1, 3, 5, 8, 10) else SHARP)[r] + q,
+                        tones=[int(r), int((r + (3 if q else 4)) % 12), int((r + 7) % 12)], heard=bool(ok[i])))
+    return out
+
+
+# ---------- 첫 박 ----------
+def band_flux(mono):
+    """저음(킥·베이스)과 중음(스네어·현) 타격 세기"""
+    f, t, Z = stft(mono, LR, nperseg=1024, noverlap=1024 - HOP, boundary=None, padded=False)
+    P = np.abs(Z)
+    o = []
+    for lo, hi in ((0, 150), (180, 3500)):
+        d = np.diff(np.sqrt(P[(f >= lo) & (f < hi)]), axis=1, prepend=0)
+        o.append(np.maximum(0, d).mean(0))
+    return o, t
+
+
+def at(env, t, xs, r=.06):
+    i = np.searchsorted(t, np.asarray(xs) - r), np.searchsorted(t, np.asarray(xs) + r)
+    return np.array([env[p:q].max(initial=0) for p, q in zip(*i)])
+
+
+def octave_fix(bpm, beats, flux, t):
+    """스네어·킥이 놓인 자리로 두 배/절반 BPM 혼동을 바로잡는다"""
+    low, mid = (v / (np.percentile(v, 99) + 1e-9) for v in flux)
+    m = (beats[1:] + beats[:-1]) / 2
+    md = np.median
+    lb, mb, lm, mm = at(low, t, beats, .04), at(mid, t, beats, .04), at(low, t, m, .04), at(mid, t, m, .04)
+    weak, strong = sorted((md(lb[::2]), md(lb[1::2])))
+    if bpm >= 108 and weak < .12 * strong and md(lm) < .15 and md(mm) < .15:   # 한 박 걸러 킥이 없고 사이도 비어 있음 -> 절반
+        return bpm / 2
+    if bpm <= 97 and md(mm) > 1.1 * md(mb) and md(lm) < .6 * md(lb):           # 박 사이마다 스네어 -> 두 배
+        return bpm * 2
+    return bpm
+
+
+def downbeat(beats, flux, ft, C, B, t, per):
+    edge = np.append(beats, beats[-1] + np.diff(beats[-9:]).mean())
+    n = len(beats)
+    X = np.zeros((n, 24))
+    for i in range(n):
+        z = (t >= edge[i]) & (t < edge[i + 1])
+        if z.any():
+            X[i, :12], X[i, 12:] = C[:, z].mean(1), .8 * B[:, z].mean(1)
+    lev = X.sum(1)
+    ok = lev > .05 * np.percentile(lev, 80) if lev.max() > 0 else lev > 1
+    X = np.sqrt(X)
+    u = lambda v: v / (np.linalg.norm(v) + 1e-9)
+    ch = np.zeros(n)                                        # 한 마디 길이 창으로 본 화음 변화
+    for i in range(per, n - per + 1):
+        if ok[i - per:i].any() and ok[i:i + per].any():
+            ch[i] = 1 - u(X[i - per:i].sum(0)) @ u(X[i:i + per].sum(0))
+    low, mid = (at(v, ft, beats) for v in flux)
+    z = lambda v: np.array([v[k::per].mean() for k in range(per)]) / (v.mean() + 1e-9)
+    sc = 1.6 * z(ch) + .5 * z(low) - .25 * z(mid)
+    o = np.argsort(sc)[::-1]
+    return int(o[0]), int(o[1]), float((sc[o[0]] - sc[o[1]]) / (np.ptp(sc) + 1e-9)) * float(np.clip(np.ptp(sc), 0, 1))
+
+
+# ---------- 일정한 BPM 으로 펴기 (WSOLA) ----------
+def warp(x, src, bpm, total_beats):
+    """src: 마디 격자에 놓일 박들의 원곡 시간. 첫 박이 0초가 된다."""
+    tg = np.arange(len(src)) * 60 / bpm
+    N, Hs, S = 2048, 1024, 600
+    win = np.hanning(N + 1)[:N, None].astype(np.float32)
+    L = int(total_beats * 60 / bpm * SR)
+    pad = int(max(0, -src[0]) * SR) + 4 * N
+    x = np.pad(x, ((pad, 4 * N), (0, 0)))
+    mono = x.mean(1)
+    y = np.zeros((L + 3 * N, 2), np.float32)
+    prev = None
+    for o in range(0, L + N, Hs):
+        c = int(np.interp((o - Hs) / SR, tg, src) * SR) + pad - (Hs - o if o < Hs else 0)
+        if c - S < 0 or c + S + N >= len(x):
+            if c + S + N >= len(x):
+                break
+            continue
+        if prev is not None and prev + Hs + N < len(x):
+            ref = mono[prev + Hs:prev + Hs + N:4]
+            M = np.lib.stride_tricks.sliding_window_view(mono[c - S:c + S + N:4], len(ref))
+            E = np.linalg.norm(M, axis=1)
+            if E.max() > 1e-4:
+                c += int((M @ ref / (E + 1e-6)).argmax()) * 4 - S
+        y[o:o + N] += x[c:c + N] * win
+        prev = c
+    return y[Hs:Hs + L]
+
+
+# ---------- 전체 ----------
+def analyze(x, bpm=None, per=4, shift=0):
+    mono = resample_poly(x.mean(1), 1, SR // LR).astype(np.float32)
+    e, T, fps = onset_env(mono)
+    auto, alt = tempo(e, fps)
+    b0 = float(bpm) if bpm else auto
+    beats = T[track(e, fps, b0)]
+    flux, ft = band_flux(mono)
+    if not bpm and len(beats) > 16:
+        b1 = octave_fix(b0, beats, flux, ft)
+        if b1 != b0:
+            b0 = auto = b1
+            alt = [a for a in (round(b1 / 2), round(b1 * 2)) if 45 <= a <= 220]
+            beats = T[track(e, fps, b0)]
+    if len(beats) < 4 * per:
+        raise UserError("박자를 찾지 못했습니다. bpm 값을 직접 넣어 보세요.")
+    # 처음·끝의 조용한 부분은 이웃 속도로 메운다
+    beats = savgol_filter(beats, 9, 2)
+    loud = np.flatnonzero(np.abs(mono) > .003)
+    s0, s1 = loud[0] / LR, loud[-1] / LR
+    C, B, t = chroma(mono)
+    k, k2, conf = downbeat(beats, flux, ft, C, B, t, per)
+    k = (k + shift) % per
+    p0, p1 = np.diff(beats[:13]).mean(), np.diff(beats[-13:]).mean()
+    front = []
+    while (beats[k] - p0 * per * len(front)) > s0 + .06:
+        front.append(1)
+    nf = per * len(front)
+    grid = np.concatenate([beats[k] - p0 * np.arange(nf, 0, -1), beats[k:]])
+    bars = int(np.ceil((np.interp(s1, grid, np.arange(len(grid))) if s1 < grid[-1] else len(grid) - 1 + (s1 - grid[-1]) / p1) / per))
+    need = bars * per + 8
+    if need > len(grid):
+        grid = np.concatenate([grid, grid[-1] + p1 * np.arange(1, need - len(grid) + 1)])
+    loc = 60 / np.array([np.diff(beats)[max(0, i - 8):i + 8].mean() for i in range(8, len(beats) - 8, 4)] or [p0])
+    target = int(round(60 / np.median(np.diff(beats))))
+    half = grid[:bars * per + 1][::per // 2] if per % 2 == 0 else np.interp(np.arange(0, bars * per + .1, per / 2), np.arange(len(grid)), grid)
+    H = harmony(C, B, t, half)
+    # 마디별 크기와 구간 경계
+    E = []
+    for i in range(bars):
+        a, c = max(0, int(grid[i * per] * LR)), max(1, int(grid[(i + 1) * per] * LR))
+        seg = mono[a:c]
+        E.append(20 * np.log10(np.sqrt((seg ** 2).mean()) + 1e-5) if len(seg) else -100)
+    return dict(bpm=target, bpm_range=[round(float(np.percentile(loc, 3)), 1), round(float(np.percentile(loc, 97)), 1)],
+                auto_bpm=round(auto, 1), alt_bpm=alt, per=per, bars=bars, downbeat_conf=round(conf, 2), alt_shift=int((k2 - k) % per),
+                grid=grid, harmony=H, level=np.array(E)), C, B, t
+
+
+def follow(x, bpm, per, bars, H):
+    """악보(bpm, 반 마디 화음 H)대로 만든 소리에서 악보의 각 박이 몇 초인지 찾는다.
+    반환: grid(첫 값이 1마디 첫 박), 화음이 악보와 두 음 이상 겹치는 비율, 빠르기 범위"""
+    mono = resample_poly(x.mean(1), 1, SR // LR).astype(np.float32)
+    e, T, fps = onset_env(mono)
+    beats = T[track(e, fps, float(bpm))]
+    if len(beats) < 4 * per:
+        raise UserError("반주에서 박자를 찾지 못했습니다.")
+    beats = savgol_filter(beats, 9, 2)
+    p = 60 / bpm
+    p0, p1 = np.diff(beats[:13]).mean(), np.diff(beats[-13:]).mean()
+    nf = int(max(0, beats[0] + 1.2 * per * p) / p0) + 1
+    need = bars * per + 8 + 4 * per
+    g = np.concatenate([beats[0] - p0 * np.arange(nf, 0, -1), beats])
+    g = np.concatenate([g, g[-1] + p1 * np.arange(1, max(1, need - len(g) + nf) + 1)])
+    C, B, t = chroma(mono)
+    n = len(g) - 1
+    X = np.zeros((n, 12))
+    for i in range(n):
+        z = (t >= g[i]) & (t < g[i + 1])
+        if z.any():
+            X[i] = C[:, z].mean(1)
+    lev = X.sum(1)
+    X = np.sqrt(X)
+    X = X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-9) * (lev > .05 * np.percentile(lev, 80))[:, None]
+    V = np.zeros((bars * per, 12))
+    for i in range(len(V)):
+        V[i, H[min(int(i * 2 // per), len(H) - 1)]["tones"]] = .577
+    flux, ft = band_flux(mono)
+    low = at(flux[0], ft, g)
+    low = low / (low.mean() + 1e-9)
+    best = None
+    for k in range(len(g) - bars * per - 1):
+        if abs(g[k]) > 1.15 * per * p:                             # 악보 첫 박은 파일 시작 가까이에 있다
+            continue
+        m = min(len(V), n - k)
+        s = float((X[k:k + m] * V[:m]).sum() / max(1, (X[k:k + m].any(1)).sum())) + .03 * float(low[k:k + m:per].mean()) - .03 * abs(g[k]) / p
+        if best is None or s > best[0]:
+            best = (s, k)
+    grid = g[best[1]:best[1] + bars * per + 8]
+    ed = np.interp(np.arange(0, bars * per + .1, per / 2), np.arange(len(grid)), grid)
+    R = harmony(C, B, t, ed)
+    end = len(mono) / LR
+    hit = [len(set(a["tones"]) & set(b["tones"])) > 1 for a, b, s in zip(R, H, ed) if a["heard"] and s < end]
+    v = 60 / np.array([d.mean() for d in np.array_split(np.diff(beats), max(1, len(beats) // 16))])
+    return grid, float(np.mean(hit)) if hit else 0., [round(float(v.min()), 1), round(float(v.max()), 1)]
+
+
+def sections(A, C, t):
+    """4마디 단위로 화성·크기가 바뀌는 곳"""
+    per, n, g = A["per"], A["bars"], A["grid"]
+    F = np.zeros((n, 13))
+    for i in range(n):
+        z = (t >= g[i * per]) & (t < g[(i + 1) * per])
+        if z.any():
+            c = C[:, z].mean(1)
+            F[i, :12] = np.sqrt(c / (c.sum() + 1e-9))
+        F[i, 12] = np.clip(A["level"][i], -55, 0) / 9
+    nov = np.array([np.linalg.norm(F[max(0, k - 4):k].mean(0) - F[k:k + 4].mean(0)) if 2 <= k <= n - 2 else 0 for k in range(n)])
+    cut, order = [0], np.argsort(nov)[::-1]
+    for k in order:
+        if len(cut) >= min(13, n // 6 + 1) or nov[k] < np.percentile(nov, 60):
+            break
+        if all(abs(k - c) >= 4 for c in cut + [n]):
+            cut.append(int(k))
+    cut = sorted(cut) + [n]
+    return [(a, b, float(np.median(A["level"][a:b]))) for a, b in zip(cut, cut[1:])]
