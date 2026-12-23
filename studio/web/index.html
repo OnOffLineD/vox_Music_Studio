@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Music Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
-  <link rel="stylesheet" href="/static/vox.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/vox.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -55,12 +55,30 @@
               <input type="text" id="simple-title" placeholder="비워두면 설명 기반으로 자동 지정" />
             </div>
             <div class="field-group">
-              <label for="simple-query">어떤 연주곡인지 설명하세요 (영어 권장)</label>
+              <label for="simple-query">어떤 연주곡인지 설명하세요 (한국어는 영어로 바꿔 보냅니다)</label>
               <textarea
                 id="simple-query"
                 rows="5"
-                placeholder="예: peaceful healing ambient piano and soft acoustic guitar, gentle warm nature atmosphere, slow tempo 70 bpm, minimal brass"
+                placeholder="예: 잔잔한 로파이, 부드러운 피아노, 어쿠스틱 기타, 따뜻한 분위기&#10;또는: calm lo-fi, soft piano, acoustic guitar, warm mood"
               ></textarea>
+              <p class="hint said hidden" id="simple-said"></p>
+              <div class="chip-palette" data-for="simple-query">
+                <button type="button" class="chip" data-tag="lo-fi">로파이</button>
+                <button type="button" class="chip" data-tag="jazz">재즈</button>
+                <button type="button" class="chip" data-tag="ambient">앰비언트</button>
+                <button type="button" class="chip" data-tag="city pop">시티팝</button>
+                <button type="button" class="chip" data-tag="cinematic">영화음악</button>
+                <button type="button" class="chip" data-tag="soft piano">피아노</button>
+                <button type="button" class="chip" data-tag="acoustic guitar">어쿠스틱 기타</button>
+                <button type="button" class="chip" data-tag="strings">현악</button>
+                <button type="button" class="chip" data-tag="warm synth">신스</button>
+                <button type="button" class="chip" data-tag="drums">드럼</button>
+                <button type="button" class="chip" data-tag="calm">잔잔한</button>
+                <button type="button" class="chip" data-tag="warm">따뜻한</button>
+                <button type="button" class="chip" data-tag="upbeat">신나는</button>
+                <button type="button" class="chip" data-tag="dreamy">몽환적</button>
+                <button type="button" class="chip" data-tag="mysterious">신비로운</button>
+              </div>
             </div>
             <div class="grid-2">
               <div class="field-group compact">
@@ -162,15 +180,16 @@
             </div>
 
             <div class="field-group">
-              <label for="caption-input">스타일 / 장르 / 악기 설명 (영어 권장)</label>
+              <label for="caption-input">스타일 / 장르 / 악기 설명 (한국어는 영어로 바꿔 보냅니다)</label>
               <textarea
                 id="caption-input"
                 rows="3"
                 placeholder="예: dreamy k-pop synthwave, warm analog pads, punchy electronic drums, emotional female vocal, lush chorus"
               ></textarea>
 
+              <p class="hint said hidden" id="caption-said"></p>
               <!-- Quick Style Tag Chips -->
-              <div class="chip-palette" id="style-chips">
+              <div class="chip-palette" data-for="caption-input">
                 <button type="button" class="chip" data-tag="K-Pop">K-Pop</button>
                 <button type="button" class="chip" data-tag="Lo-Fi Hip Hop">Lo-Fi</button>
                 <button type="button" class="chip" data-tag="City Pop">City Pop</button>
@@ -300,6 +319,16 @@
               </div>
             </details>
           </div>
+
+          <!-- Flash가 세운 계획 고르기 -->
+          <section id="plan-box" class="plan-box hidden" aria-label="Flash의 계획">
+            <div class="label-row">
+              <h4>Flash의 계획</h4>
+              <button type="button" class="btn btn-xs btn-ghost" id="btn-plan-clear">닫기</button>
+            </div>
+            <p class="hint" id="plan-hint"></p>
+            <div id="plan-list" class="plan-list"></div>
+          </section>
         </div>
 
         <!-- Sticky Bottom Generate Action & Progress -->
@@ -316,10 +345,14 @@
             <div class="progress-track">
               <div class="progress-bar" id="job-progress-bar"></div>
             </div>
+            <div class="job-plan hidden" id="job-plan"></div>
           </div>
-          <button class="btn btn-primary btn-lg" id="btn-generate">
-            🎵 음악 생성하기
-          </button>
+          <div class="make-row">
+            <button class="btn btn-secondary btn-lg" id="btn-plan" title="곡은 만들지 않고, Flash가 어떤 곡을 만들지 계획만 4개 받아 고릅니다">👀 계획 먼저 보기</button>
+            <button class="btn btn-primary btn-lg" id="btn-generate">
+              🎵 음악 생성하기
+            </button>
+          </div>
         </div>
       </section>
 
@@ -371,6 +404,7 @@
           <details class="lyrics-drawer" id="stage-lyrics-drawer">
             <summary>현재 트랙 가사 & 생성 정보 보기</summary>
             <pre id="stage-lyrics-text">가사 없음</pre>
+            <div class="stage-plan hidden" id="stage-plan"></div>
           </details>
         </div>
 
@@ -445,8 +479,8 @@
   <div class="toast-container" id="toast-container"></div>
 
   <audio id="audio-el" crossorigin="anonymous"></audio>
-  <script src="/static/app.js?v=7"></script>
-  <script src="/static/flash.js?v=2"></script>
-  <script src="/static/vox.js?v=3"></script>
+  <script src="/static/app.js?v=9"></script>
+  <script src="/static/flash.js?v=3"></script>
+  <script src="/static/vox.js?v=4"></script>
 </body>
 </html>

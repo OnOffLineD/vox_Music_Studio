@@ -22,7 +22,10 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import log
+import words
 from flash import Cancelled, Flash, guard
+from log import LOG
 from library import TrackLibrary
 from vox import V, make_router
 
@@ -34,6 +37,9 @@ UPLOADS_DIR = PROJECT_ROOT / "uploads"
 
 SONGS_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+PORT = int(os.environ.get("STUDIO_PORT", "7880"))
+log.start(PROJECT_ROOT / "logs", PORT)  # 곡 목록을 읽다가 생긴 일도 남도록 먼저 켠다
 
 app = FastAPI(title="AI Music Studio", version="2.0.0")
 
@@ -57,6 +63,7 @@ def _create_job(kind: str, label: str, can_cancel: bool = False) -> Dict[str, An
         "stage": "대기 중...",
         "result": None,
         "error": None,
+        "plan": None,  # 곡을 만드는 중에 Flash가 세운 계획
         "can_cancel": can_cancel,
         "cancel": False,
         "created_at": time.time(),
@@ -64,6 +71,7 @@ def _create_job(kind: str, label: str, can_cancel: bool = False) -> Dict[str, An
     }
     with jobs_lock:
         jobs[job_id] = job
+    LOG.info("작업 %s 시작: %s (%s)", job_id, label, kind)
     return job
 
 
@@ -72,6 +80,14 @@ def _update_job(job_id: str, **kwargs: Any) -> None:
         if job_id in jobs:
             jobs[job_id].update(kwargs)
             jobs[job_id]["updated_at"] = time.time()
+    if kwargs.get("status") == "completed":
+        LOG.info("작업 %s 끝: %s", job_id, kwargs.get("stage"))
+    elif kwargs.get("status") == "failed":
+        e = sys.exc_info()[1]                              # 실패는 모두 except 안에서 알린다
+        if e is None or isinstance(e, (Cancelled, HTTPException, V.A.UserError)):
+            LOG.warning("작업 %s 멈춤: %s", job_id, kwargs.get("error"))
+        else:
+            LOG.error("작업 %s 실패: %s", job_id, kwargs.get("error"), exc_info=e)
 
 
 def _cancelled(job_id: str) -> bool:
@@ -114,6 +130,17 @@ class FlashStartRequest(BaseModel):
     mode: str = "auto"  # auto | low | staged
 
 
+class Plan(BaseModel):
+    """Flash가 세운 계획. /api/plan이 준 것을 그대로 돌려받는다"""
+    caption: str = Field(min_length=1, max_length=2048)
+    bpm: Optional[float] = Field(default=None, ge=1, le=300)
+    keyscale: str = ""
+    timesignature: str = ""
+    duration: Optional[float] = Field(default=None, ge=1, le=600)
+    language: str = ""
+    seed: Optional[int] = None
+
+
 class GenerateRequest(BaseModel):
     title: str = ""
     caption: str = ""
@@ -127,6 +154,15 @@ class GenerateRequest(BaseModel):
     batch_size: int = Field(default=1, ge=1, le=4)
     seed: int = -1
     use_random_seed: bool = True
+    plans: List[Plan] = Field(default=[], max_length=6)  # 고른 계획. 있으면 계획마다 한 곡씩 만든다
+
+
+class PlanRequest(GenerateRequest):
+    count: int = Field(default=4, ge=1, le=6)
+
+
+class DescribeRequest(BaseModel):
+    text: str = Field(default="", max_length=4096)
 
 
 class RetakeRequest(BaseModel):
@@ -198,14 +234,55 @@ def _notes(req: GenerateRequest, bpm: Any, duration: Optional[float], score: Dic
     return out
 
 
-@app.post("/api/generate")
-def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
+def _payload(req: GenerateRequest) -> Dict[str, Any]:
+    """Flash에 보낼 설정. 한국어 설명은 영어로 바꾼 글을 sent에 함께 둔다"""
     if not req.caption.strip():
         raise HTTPException(status_code=400, detail="어떤 곡인지 설명을 적어 주세요.")
     if not flash.status()["running"]:
         raise HTTPException(status_code=409, detail="Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
+    out, en = dict(req.model_dump(), engine="flash"), words.english(req.caption)
+    if en["changed"]:
+        out["sent"] = en["text"]
+    return out
 
-    payload = dict(req.model_dump(), engine="flash")
+
+def _told(plan: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    """계획을 우리말 꼬리표와 요청에서 빠진 말로 풀어 준다"""
+    return dict(plan, **words.compare(payload.get("sent") or payload["caption"], plan.get("caption") or "", payload["instrumental"], plan.get("bpm")))
+
+
+@app.post("/api/describe")
+def describe_endpoint(req: DescribeRequest) -> Dict[str, Any]:
+    """적은 설명이 Flash에 어떤 영어로 가는지"""
+    return words.english(req.text)
+
+
+@app.post("/api/plan")
+def plan_endpoint(req: PlanRequest) -> Dict[str, Any]:
+    """곡을 만들기 전에 계획만 여러 개 받는다"""
+    payload = _payload(req)
+    job = _create_job("plan", f"계획 {req.count}개 보기", can_cancel=True)
+
+    def _run() -> None:
+        try:
+            if _cancelled(job["id"]):
+                raise Cancelled()
+            t = time.time()
+            _update_job(job["id"], status="running", progress=0.02, stage="Flash에 계획을 부탁하는 중...")
+            got = flash.plans(payload, req.count, lambda p, s: _update_job(job["id"], progress=p, stage=s), lambda: _cancelled(job["id"]))
+            plans = sorted((_told(p, payload) for p in got), key=lambda p: (p["voice"], len(p["missing"])))  # 요청에 가까운 것부터
+            _update_job(job["id"], status="completed", progress=1.0, stage="계획을 받았습니다", result={"plans": plans, "elapsed": round(time.time() - t, 1)})
+        except Exception as exc:
+            _update_job(job["id"], status="failed", stage="실패", error=str(exc))
+
+    gpu_executor.submit(_run)
+    return {"job_id": job["id"], "status": "queued"}
+
+
+@app.post("/api/generate")
+def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
+    payload = _payload(req)
+    count = len(req.plans) or req.batch_size
     label = req.title.strip() or (req.caption[:36] + ("..." if len(req.caption) > 36 else ""))
     job = _create_job("generate", label, can_cancel=True)
 
@@ -222,7 +299,10 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
             def _on_progress(val: float, desc: str) -> None:
                 _update_job(job["id"], progress=max(0.02, min(0.98, val)), stage=desc)
 
-            for song in flash.generate(payload, folder, _on_progress, lambda: _cancelled(job["id"])):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
+            def _on_plan(meta: Dict[str, Any]) -> None:   # 엉뚱한 계획이면 소리를 만들기 전에 멈출 수 있게 바로 보여 준다
+                _update_job(job["id"], plan=_told({"caption": meta.get("caption"), "bpm": meta.get("bpm")}, payload))
+
+            for song in flash.generate(payload, folder, _on_progress, lambda: _cancelled(job["id"]), _on_plan):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
                 meta, score = song["meta"], _score_facts(song["path"])
                 duration, bpm = _probe_audio_duration(song["path"]), meta.get("bpm") or req.bpm
                 lang = meta.get("language")
@@ -235,14 +315,18 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
                     "vocal_language": "unknown" if req.instrumental else lang if lang not in (None, "", "unknown", "zxx") else req.vocal_language,
                     "elapsed": song["elapsed"],
                     "notes": found,
+                    "plan": _told({"caption": meta.get("caption"), "bpm": bpm}, payload) if meta.get("caption") else None,
                 }
+                params = {k: v for k, v in payload.items() if k != "plans"}
+                if req.plans:                              # 설정 불러오기로 같은 곡을 다시 만들 수 있게
+                    params["plan"] = payload["plans"][len(made)]
                 made.append(library.add_track(
                     file_path=song["path"],
-                    title=f"{title} #{len(made) + 1}" if req.batch_size > 1 else title,
+                    title=f"{title} #{len(made) + 1}" if count > 1 else title,
                     caption=req.caption,
                     lyrics=req.lyrics,
                     task_type="text2music",
-                    params=payload,
+                    params=params,
                     metas=metas,
                     model_info={"dit_model": "ACE Music V1 Flash", "lm_model": None},
                     duration_sec=duration,
@@ -348,7 +432,7 @@ def list_tracks(
     search: str = Query(default=""),
     favorite: bool = Query(default=False),
 ) -> Dict[str, Any]:
-    return {"tracks": library.list_tracks(search=search, favorite_only=favorite)}
+    return {"tracks": library.list_tracks(search=search, favorite_only=favorite), "notice": library.notice}
 
 
 def _refuse_readonly(track_id: str) -> None:
@@ -418,12 +502,12 @@ if __name__ == "__main__":
         except Exception:
             pass
 
-    port = int(os.environ.get("STUDIO_PORT", "7880"))
     host = os.environ.get("STUDIO_HOST", "127.0.0.1")
-    print(f"\n[AI Music Studio] http://{host}:{port}\n")
-    watcher = guard(port)
+    print(f"\n[AI Music Studio] http://{host}:{PORT}\n")
+    LOG.info("스튜디오를 켬 (포트 %d)", PORT)
+    watcher = guard(PORT)
     try:
-        uvicorn.run(app, host=host, port=port, log_level="info")
+        uvicorn.run(app, host=host, port=PORT, log_level="info", log_config=log.server_config())
     finally:
         if watcher:
             watcher.stdin.close()  # 만들던 곡이 있어도 기다리지 않고 바로 Flash를 끈다

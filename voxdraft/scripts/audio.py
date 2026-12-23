@@ -2,6 +2,7 @@
 import os, shutil, subprocess
 import numpy as np
 from scipy.io import wavfile
+from scipy.ndimage import median_filter
 from scipy.signal import stft, savgol_filter, resample_poly
 
 SR = 44100          # 작업 샘플레이트
@@ -199,9 +200,8 @@ def harmony(C, B, t, edges):
 
 
 # ---------- 첫 박 ----------
-def triads(C, B, t, edges):
-    """구간마다 소리에 가장 가까운 삼화음의 음 이름표. 소리가 없으면 None.
-    harmony()는 추정한 조 밖의 화음에 감점을 주므로, 악보대로 연주했는지 잴 때는 이쪽을 쓴다"""
+def _triads(C, B, t, edges):
+    """삼화음 24개의 음 이름표, 구간마다 소리에 가까운 정도 [구간, 24], 소리가 있는지"""
     T = [(r, (r + q) % 12, (r + 7) % 12) for r in range(12) for q in (3, 4)]
     M = np.zeros((24, 12))
     for i, x in enumerate(T):
@@ -214,7 +214,24 @@ def triads(C, B, t, edges):
     lev = X.sum(1)
     ok = lev > .08 * np.percentile(lev, 80) if lev.max() > 0 else np.zeros(len(X), bool)
     unit = lambda v: np.sqrt(v) / (np.linalg.norm(np.sqrt(v)) + 1e-9)
-    return [T[int(np.argmax(M @ unit(x) + .35 * unit(y)[[c[0] for c in T]]))] if o else None for x, y, o in zip(X, Y, ok)]
+    return T, np.array([M @ unit(x) + .35 * unit(y)[[c[0] for c in T]] for x, y in zip(X, Y)]).reshape(-1, 24), ok
+
+
+def triads(C, B, t, edges):
+    """구간마다 소리에 가장 가까운 삼화음의 음 이름표. 소리가 없으면 None.
+    harmony()는 추정한 조 밖의 화음에 감점을 주므로, 악보대로 연주했는지 잴 때는 이쪽을 쓴다"""
+    T, U, ok = _triads(C, B, t, edges)
+    return [T[int(u.argmax())] if o else None for u, o in zip(U, ok)]
+
+
+def strays(C, B, t, edges, chords, gap=.15):
+    """악보의 화음과 뚜렷이 다르게 연주한 구간: {구간: 들리는 삼화음}. chords 구간마다 화음의 음들(모르면 빈 것)"""
+    T, U, ok = _triads(C, B, t, edges)
+    out = {}
+    for i, (u, o, c) in enumerate(zip(U, ok, chords)):
+        if o and c and u.max() - max([u[j] for j, x in enumerate(T) if set(x) <= set(c)] or [0]) > gap:
+            out[i] = [int(p) for p in T[int(u.argmax())]]
+    return out
 
 
 def band_flux(mono):
@@ -344,7 +361,7 @@ def analyze(x, bpm=None, per=4, shift=0):
         E.append(20 * np.log10(np.sqrt((seg ** 2).mean()) + 1e-5) if len(seg) else -100)
     return dict(bpm=target, bpm_range=[round(float(np.percentile(loc, 3)), 1), round(float(np.percentile(loc, 97)), 1)],
                 auto_bpm=round(auto, 1), alt_bpm=alt, per=per, bars=bars, downbeat_conf=round(conf, 2), alt_shift=int((k2 - k) % per),
-                grid=grid, harmony=H, level=np.array(E)), C, B, t
+                grid=grid, harmony=H, level=np.array(E), look=look(mono, C, t, grid, per, bars)), C, B, t
 
 
 def tempo_near(x, near, width=.06):
@@ -450,22 +467,70 @@ def heard_shift(x, notes, grid, per):
     return b if b and S[b] > rest.mean() + 3 * rest.std() and S[b] > 1.3 * max(rest.max(), 0) else 0
 
 
-def sections(A, C, t):
-    """4마디 단위로 화성·크기가 바뀌는 곳"""
-    per, n, g = A["per"], A["bars"], A["grid"]
-    F = np.zeros((n, 13))
+def look(mono, C, t, grid, per, n):
+    """마디마다 화음 모양(12)과 다섯 대역의 크기(dB). 구간을 나눌 때 쓴다"""
+    f, u, Z = stft(mono, LR, nperseg=1024, noverlap=512, boundary=None, padded=False)
+    P = np.abs(Z) ** 2
+    P = np.array([P[(f >= lo) & (f < hi)].sum(0) for lo, hi in ((30, 150), (150, 500), (500, 1500), (1500, 4000), (4000, LR / 2))])
+    F, E = np.zeros((n, 12)), np.full((n, 5), -100.)
     for i in range(n):
-        z = (t >= g[i * per]) & (t < g[(i + 1) * per])
+        a, b = grid[i * per], grid[(i + 1) * per]
+        z, w = (t >= a) & (t < b), (u >= a) & (u < b)
         if z.any():
             c = C[:, z].mean(1)
-            F[i, :12] = np.sqrt(c / (c.sum() + 1e-9))
-        F[i, 12] = np.clip(A["level"][i], -55, 0) / 9
-    nov = np.array([np.linalg.norm(F[max(0, k - 4):k].mean(0) - F[k:k + 4].mean(0)) if 2 <= k <= n - 2 else 0 for k in range(n)])
-    cut, order = [0], np.argsort(nov)[::-1]
-    for k in order:
-        if len(cut) >= min(13, n // 6 + 1) or nov[k] < np.percentile(nov, 60):
-            break
-        if all(abs(k - c) >= 4 for c in cut + [n]):
-            cut.append(int(k))
-    cut = sorted(cut) + [n]
-    return [(a, b, float(np.median(A["level"][a:b]))) for a, b in zip(cut, cut[1:])]
+            F[i] = np.sqrt(c / (c.sum() + 1e-9))
+        if w.any():
+            E[i] = 10 * np.log10(P[:, w].mean(1) + 1e-10)
+    return F, E
+
+
+def sections(level, F, E, fixed=(), cut=1.3, cap=2., chord=2.2, same=.33, odd=.85, four=.4, least=1.):
+    """마디마다의 크기와 화음으로 곡을 구간으로 나눈다. 반환: [시작 마디, 끝 마디, 크기]
+
+    구간 안에서는 악기 구성(대역별 크기)이 고르고 화음이 4마디마다 되풀이된다고 보고, 가장 잘 맞는 나눔을 찾는다.
+    길이는 4마디의 배수일 때가 많다. 짧은 전주(2마디)도 찾고, 소리가 나기 전의 빈 마디는 따로 둔다.
+    fixed: 악보에 적혀 있어 반드시 나눌 마디. 이때 16마디가 넘는 구간만 더 나눈다"""
+    L, n = np.asarray(level, float), len(level)
+    ref, lead = np.percentile(L, 60), 0
+    while lead < min(4, n - 8) and L[lead] < ref - 25:
+        lead += 1
+    m = n - lead
+    fixed = sorted({k - lead for k in fixed if 0 < k - lead < m})
+    X = np.column_stack([L, E])[lead:]
+    noise = np.maximum(1.05 * np.median(np.abs(np.diff(X, axis=0)), 0), least) if m > 1 else least
+    Y = np.maximum(X, np.concatenate([[ref - 30], E.max(0) - 45]))
+    Y = median_filter(Y, (3, 1), mode="nearest") / noise          # 한 마디만 튀는 것(드럼 채우기)은 무시한다
+    s1, s2 = (np.vstack([np.zeros(6), np.cumsum(Q, 0)]) for Q in (Y, Y * Y))
+    G = F[lead:]
+    away = np.zeros(m)                                            # 4마디 뒤와 화음이 다르면 +, 같으면 -
+    if m > 4:
+        gap = np.linalg.norm(G[:-4] - G[4:], axis=1)
+        usual = max(same, float(np.median(gap)))                  # 화음이 4마디마다 되풀이되지 않는 곡은 그 곡의 보통 차이와 견준다
+        away[:m - 4] = np.minimum(gap, 2 * usual) - usual
+    away = np.concatenate([[0], np.cumsum(away)])
+    walls = [0, *fixed, m]
+    best, prev = np.full(m + 1, np.inf), np.zeros(m + 1, int)
+    best[0] = 0
+    for b in range(1, m + 1):
+        a = np.arange(b)
+        size = b - a
+        v = np.minimum(s2[b] - s2[a] - (s1[b] - s1[a]) ** 2 / size[:, None], cap * cap * size[:, None]).sum(1) / 12
+        v += chord * (away[np.maximum(b - 4, a)] - away[a])
+        edge = (a == 0) | (b == m)
+        v += np.where(size % 4 == 0, four * (size == 4), np.where(size % 2 == 0, odd, 2 * odd)) * np.where(edge, .5, 1)
+        v[(size < 2) | ((size < 4) & ~edge)] += 50
+        for lo, hi in zip(walls, walls[1:]) if fixed else ():
+            if lo < b <= hi:
+                v[a < lo] = np.inf                                # 악보에 적힌 경계는 건너뛰지 않는다
+                if hi - lo <= 16 and b < hi:
+                    v[:] = np.inf
+                elif a[0] <= lo:
+                    v[lo] = min(v[lo], 40)
+        v += best[a] + cut
+        prev[b] = np.argmin(v)
+        best[b] = v[prev[b]]
+    cuts = [m]
+    while cuts[-1]:
+        cuts.append(int(prev[cuts[-1]]))
+    cuts = ([0] if lead else []) + [c + lead for c in cuts[::-1]]
+    return [(a, b, float(np.median(L[a:b]))) for a, b in zip(cuts, cuts[1:])]

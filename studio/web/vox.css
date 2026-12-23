@@ -28,7 +28,7 @@ body.vox-mode .waveform-container { height: 64px; }
 .vox-facts { font-size: 12.5px; color: var(--text); }
 .vox-facts span { color: var(--text-muted); }
 .vox-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; max-height: 156px; overflow-y: auto; }
-.vox-section { text-align: left; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.vox-section { text-align: left; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; word-break: keep-all; }
 .vox-section:hover, .vox-section.now { border-color: rgba(34, 211, 238, 0.6); }
 .vox-section small { display: block; color: var(--text-muted); font-size: 11px; }
 #vox-lyrics { min-height: 190px; line-height: 1.6; }

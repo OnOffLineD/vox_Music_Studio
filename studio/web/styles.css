@@ -526,6 +526,38 @@ textarea {
   transition: width 0.25s ease;
 }
 
+/* 계획 먼저 보기 */
+.make-row { display: flex; gap: 8px; }
+.make-row .btn-lg { width: auto; flex: 1 1 0; min-width: 0; padding: 12px 10px; font-size: 13.5px; }
+.make-row #btn-generate { flex-grow: 1.25; }
+
+.said { white-space: pre-line; overflow-wrap: anywhere; }
+.said.lost { color: var(--warning); }
+
+.plan-box { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 14px; scroll-margin-top: 8px; }
+.plan-box h4 { margin: 0; font-size: 13.5px; }
+.plan-list { display: flex; flex-direction: column; gap: 8px; }
+.plan-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.plan-card.on { border-color: var(--accent); background: rgba(124, 92, 255, 0.14); }
+.plan-box.stale .plan-card { opacity: 0.5; }
+.plan-pick { display: flex; flex-direction: column; gap: 7px; width: 100%; padding: 10px 12px 6px; border: 0; background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
+.plan-pick:disabled { cursor: default; }
+.plan-pick:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.plan-facts { color: var(--text-muted); }
+.plan-facts strong { color: var(--text); margin-right: 4px; }
+.plan-check { float: right; font-weight: 600; }
+.plan-card.on .plan-check { color: var(--accent-2); }
+.plan-card details { padding: 0 12px 9px; font-size: 11.5px; color: var(--text-muted); }
+.plan-card summary { cursor: pointer; }
+.plan-card details p { margin: 6px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.plan-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.plan-tag { padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 11px; color: var(--text-muted); }
+.plan-tag.asked { border-color: rgba(34, 211, 238, 0.5); background: rgba(34, 211, 238, 0.12); color: #a5f3fc; }
+.plan-tag.lost { border-color: rgba(245, 158, 11, 0.5); border-style: dashed; color: var(--warning); }
+.job-plan, .stage-plan { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.job-plan.hidden, .stage-plan.hidden, .plan-box.hidden { display: none; }
+.stage-plan { margin-top: 10px; }
+
 /* Right Column: Stage & Library */
 .right-column {
   display: flex;

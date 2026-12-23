@@ -104,12 +104,16 @@ def chord(name):
 
 
 # ---------- 쓰기 ----------
+def _key_name(key):
+    return ("C Db D Eb E F Gb G Ab A Bb B" if key in (1, 3, 5, 8, 10) else "C C# D Eb E F F# G Ab A Bb B").split()[key]
+
+
 def write(notes, harmony, bpm, per, bars, sections, vocal=True):
     """notes [시작, 끝, 음, ..], harmony 반 마디마다 dict(chord, key), sections {마디: 이름}"""
     ks = [h["key"] for h in harmony[:2 * bars]]
     key = max(set(ks), key=ks.count)
     flat = key in (1, 3, 5, 8, 10)
-    nm = ("C Db D Eb E F Gb G Ab A Bb B" if flat else "C C# D Eb E F F# G Ab A Bb B").split()[key]
+    nm = _key_name(key)
     K, _ = _sig(nm)
     bt, half = per * TPQ, per * TPQ // 2
     U = 60 if per % 2 == 0 else 30
@@ -170,6 +174,33 @@ def tones(name):
         b = (BASE[m[1]] + {"": 0, "#": 1, "♯": 1}.get(m[2], -1)) % 12
         L3 = [(b, "CDEFGAB".index(m[1]))] + sorted((x for x in L3 if x[0] != b), key=lambda x: (x[0] - b) % 12)
     return L3
+
+
+def harmony(name, key):
+    """화음 이름과 조(장조 으뜸음) -> 멜로디를 만들 때 쓸 것. 읽지 못하는 이름이면 None
+    tones 근음부터 세 음, more 화음에 더 든 음(7음, 6음, 베이스), scale 그 자리의 음계(조 밖의 화음이면 화음에 맞춰 바꾼다),
+    avoid 화음의 음과 반음으로 붙어 부딪히는 음. 단, 화음에 든 음이라도 maj7의 근음은 7음과 부딪힌다"""
+    top, _, low = name.partition("/")
+    T = tones(top)
+    if not T:
+        return None
+    r, l = T[0]
+    if re.search(r"7|9|11|13", top):
+        T.append(((r + (11 if re.search(r"maj|M|△", top) else 9 if "dim" in top else 10)) % 12, (l + 6) % 7))
+    elif "6" in top:
+        T.append(((r + 9) % 12, (l + 5) % 7))
+    m = re.match(r"([A-G])([#b♯♭]?)", low)
+    b = (BASE[m[1]] + {"": 0, "#": 1, "♯": 1}.get(m[2], -1)) % 12 if m else r
+    if b not in [p for p, _ in T]:
+        T.append((b, "CDEFGAB".index(m[1])))
+    K, _ = _sig(_key_name(key))
+    sc = {i: (BASE[c] + K.get(c, 0)) % 12 for i, c in enumerate("CDEFGAB")}
+    for p, i in T:
+        if p not in sc.values():
+            sc[i] = p
+    pc = [p for p, _ in T]
+    scale = sorted(set(sc.values()))
+    return dict(key=key, scale=scale, chord=name, tones=pc[:3], more=pc[3:], avoid=[p for p in scale if (p - 1) % 12 in pc])
 
 
 def _arp(name, n):

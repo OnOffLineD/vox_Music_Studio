@@ -13,7 +13,6 @@ import re
 import shutil
 import sys
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -21,6 +20,9 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+
+import keep
+import words
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "voxdraft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -155,16 +157,16 @@ def make_router(
         return p
 
     def meta(d: Path) -> Dict[str, Any]:
-        try:
-            return json.loads((d / "project.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        """작업 정보. 파일이 깨졌으면 사본으로 되돌려 읽는다"""
+        m, note = keep.load(d / "project.json", dict) if d.is_dir() else (None, "")
+        if note and m is None:
+            m = {"warnings": [f"{note} 제목, 가사, 원래 반주 정보를 다시 넣어 주세요. 초안은 그대로 있습니다"]}
+            keep.save(d / "project.json", m)
+        return m or {}
 
     def put_meta(d: Path, **kw: Any) -> None:
-        m = {**meta(d), **kw, "updated": time.time()}
-        tmp = d / "project.tmp"
-        tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, d / "project.json")
+        with keep.LOCK:
+            keep.save(d / "project.json", {**meta(d), **kw, "updated": time.time()})
 
     def url(d: Path, f: Path) -> str:
         from urllib.parse import quote
@@ -181,7 +183,7 @@ def make_router(
         dest = d / OLD / time.strftime("%Y%m%d_%H%M%S")
         dest.mkdir(parents=True, exist_ok=True)
         for f in list(d.iterdir()):
-            if f.name not in (OLD, ORIG, LISTEN, ".tmp", "project.json"):
+            if f.name not in (OLD, ORIG, LISTEN, ".tmp", "project.json", "project.last.json"):
                 patient(lambda f=f: os.replace(f, dest / f.name))
 
     def remember(d: Path) -> Optional[Path]:
@@ -221,6 +223,23 @@ def make_router(
             a = V._near(str(fa))
             if a.get("wav") and not os.path.isfile(a["wav"]):
                 V.straighten(a, [str(d / ORIG / src)])
+
+    def with_score(d: Path, f: Path, path: Optional[str]) -> None:
+        """Flash가 곡과 함께 쓴 악보(.abc)를 반주 사본 옆에 둔다. 전주, 절, 후렴의 자리가 적혀 있어 가사를 놓을 때 쓴다"""
+        if not path or not os.path.isfile(path):              # 라이브러리에서 지운 곡
+            return
+        abc, mine = Path(path).with_suffix(".abc"), f.with_suffix(".abc")
+        if abc.is_file() and not mine.exists() and Path(path).stat().st_size == f.stat().st_size:
+            shutil.copyfile(abc, mine)
+
+    def old_score(d: Path, src: Dict[str, Any]) -> None:
+        """악보를 함께 두기 전에 만든 작업: 라이브러리에 곡이 남아 있으면 이제 가져온다"""
+        f = d / ORIG / src["file"]
+        if src.get("ref") and f.is_file() and not f.with_suffix(".abc").exists():
+            with_score(d, f, resolve_audio(src["ref"]))
+            a = d / f"{d.name}.analysis.json"
+            if f.with_suffix(".abc").exists() and a.exists():
+                V._save(str(a), {**V._load(str(a)), "divided": 0})   # 구간을 악보대로 다시 나눈다
 
     # ---------- 화면에 보낼 내용 ----------
     def preview(d: Path, stem: str) -> Optional[str]:
@@ -275,7 +294,8 @@ def make_router(
             "wav_name": os.path.basename(a["wav"]) if a.get("wav") else None,
             "orig": V.orig_at(a),           # 원래 반주(또는 Flash 노래) 파일을 그대로 놓을 자리
             "sections": [{"from": s + 1, "to": e, "sec": round(a["grid"][min(s * a["per"], len(a["grid"]) - 1)], 2), "key": V.key_label(a, s, e),
-                          "level": "크게" if l > top - 3 else "보통" if l > top - 12 else "작게"} for s, e, l in a["sections"]],
+                          "level": "크게" if l > top - 3 else "보통" if l > top - 12 else "작게", "part": V.PART_KO.get(p or "", p)}
+                         for (s, e, l), p in zip(a["sections"], a.get("names") or [None] * len(a["sections"]))],
         }
         for k, st in V.M.STYLES.items():
             v = draft(d, f"{name}_{k}")
@@ -351,7 +371,6 @@ def make_router(
             except HTTPException as e:
                 update_job(job["id"], status="failed", stage="실패", error=str(e.detail))
             except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
                 update_job(job["id"], status="failed", stage="실패", error=f"예상하지 못한 오류: {e}")
 
         worker.submit(_run)
@@ -416,6 +435,7 @@ def make_router(
             f = o / Path(path).name
             if not (f.exists() and f.samefile(path)):     # 라이브러리에서 지워도 작업은 남도록 사본을 둔다
                 shutil.copy2(path, f)
+            with_score(d, f, path)
             fa = d / f"{name}.analysis.json"
             before = V._load(str(fa)).get("key") if fa.exists() else None
             args = dict(beats_per_bar=req.per, downbeat_shift=req.shift, name=name)
@@ -473,6 +493,7 @@ def make_router(
             filled = req.fresh or V.needs_place(req.lyrics)
             text, warns = req.lyrics, []
             if filled:
+                old_score(d, src)
                 text, warns = V.tool_place(str(d / ORIG / src["file"]), req.lyrics, bpm=o.get("bpm"), beats_per_bar=o.get("per", 4),
                                            downbeat_shift=o.get("shift", 0), out_dir=str(d), name=req.name, fresh=req.fresh)
             put_meta(d, lyrics=text)                    # 놓을 것이 없어도 화면의 가사를 저장해 둔다
@@ -503,6 +524,7 @@ def make_router(
                 raise V.A.UserError("가사가 비어 있습니다.")
             V._range(req.range)
             put_meta(d, lyrics=req.lyrics, range=req.range, seed=req.seed)
+            old_score(d, src)
             text = V.tool_draft(str(d / ORIG / src["file"]), req.lyrics, range=req.range, variants=3, seed=req.seed, bpm=o.get("bpm"),
                                 beats_per_bar=o.get("per", 4), downbeat_shift=o.get("shift", 0), out_dir=str(d), name=req.name)
             remember(d)
@@ -683,6 +705,8 @@ def make_router(
         cap = req.caption.strip().rstrip(",.")
         if not cap:
             raise HTTPException(status_code=400, detail="어떤 반주인지 설명을 적어 주세요.")
+        en = words.english(cap)                             # 한국어 설명은 Flash가 엉뚱하게 읽는다
+        lost = [f"반주 설명에서 영어로 바꾸지 못해 뺀 말: {', '.join(en['unknown'])}. 영어로 적으면 들어갑니다"] if en["changed"] and en["unknown"] else []
         job = create_job("vox", f"반주 만들기: {req.name}", can_cancel=True)
 
         def write() -> tuple:
@@ -704,8 +728,8 @@ def make_router(
                 update_job(job["id"], status="running", progress=0.02, stage="반주용 악보를 쓰는 중...")
                 abc, sec = worker.submit(write).result(timeout=120)
                 f = d / ORIG / f"flash_{time.strftime('%Y%m%d_%H%M%S')}.flac"
-                r = make_song(f, lambda p, s: update_job(job["id"], progress=p * 0.92, stage=s), lambda: cancelled(job["id"]), caption=f"{cap}, instrumental, no vocals",
-                              plan_caption=f"{cap[:1500]}. {UNDER_VOCAL}", plan_caption_prompt=True,
+                r = make_song(f, lambda p, s: update_job(job["id"], progress=p * 0.92, stage=s), lambda: cancelled(job["id"]), caption=f"{en['text']}, instrumental, no vocals",
+                              plan_caption=f"{en['text'][:1500]}. {UNDER_VOCAL}", plan_caption_prompt=True,
                               score=abc, duration=sec, seed=req.seed if req.seed is not None and req.seed >= 0 else None)
                 f = Path(r["path"])                         # 형식이 바뀌어 저장될 수 있다
                 f.with_suffix(".abc").unlink(missing_ok=True)
@@ -716,13 +740,11 @@ def make_router(
                     bid = add_backing(d, f, f"Flash 반주 {n}", abc, caption=cap, seed=r.get("seed"))
                     use_backing(d, bid)
                     same = next(x["match"] for x in meta(d)["backings"] if x["id"] == bid)
-                    put_meta(d, caption=cap, warnings=[f"반주의 화음이 악보와 {same}%만 비슷합니다. 들어 보고 어긋나면 다시 만들어 주세요"] if same < 70 else [])
+                    put_meta(d, caption=cap, warnings=lost + ([f"반주의 화음이 악보와 {same}%만 비슷합니다. 들어 보고 어긋나면 다시 만들어 주세요"] if same < 70 else []))
                     return describe(req.name)
 
                 update_job(job["id"], status="completed", progress=1.0, stage="완료", result=worker.submit(finish).result(timeout=600))
             except Exception as e:  # noqa: BLE001
-                if not isinstance(e, (V.A.UserError, RuntimeError)):
-                    traceback.print_exc()
                 update_job(job["id"], status="failed", stage="실패", error=str(e) or "알 수 없는 오류")
 
         gpu.submit(_run)

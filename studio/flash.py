@@ -10,6 +10,7 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -18,9 +19,10 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 import flash_setup as setup
+import words
 
 PORTS = range(23765, 23785)
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # 프록시를 거치지 않는다
@@ -86,6 +88,30 @@ def _whole_flac(data: bytes) -> bool:
 def _key(name: Optional[str]) -> Optional[str]:
     """모델이 쓰는 표기로 바꾼다. 플랫은 ♭, 샵은 #이다(B♭ major, F# minor)"""
     return (name or "").replace("b ", "♭ ").replace("♯", "#") or None
+
+
+def _fields(p: Dict[str, Any]) -> Dict[str, Any]:
+    """화면에서 온 설정을 Flash가 받는 이름으로 바꾼다. 한국어 설명은 영어로 바꾼 sent를 보낸다"""
+    sung, lang = not p.get("instrumental"), p.get("vocal_language")
+    return dict(caption=p.get("sent") or p.get("caption") or "", lyrics=p.get("lyrics") if sung else None, language=lang if sung and lang != "unknown" else None,
+                duration=p.get("duration") or None, bpm=p.get("bpm") or None, keyscale=_key(p.get("keyscale")), timesignature=_beats(p.get("timesignature")))
+
+
+def _beats(v: Any) -> Optional[int]:
+    m = re.match(r"\d+", str(v or ""))
+    return int(m[0]) if m else None
+
+
+def _planned(plan: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
+    """고른 계획대로 만들게 하는 값. 시드가 같아도 계획만 받을 때와 곡을 만들 때 Flash가 읽는 글이 달라(use_abc) 모두 적어 보낸다"""
+    out = dict(base, plan_caption=plan["caption"], seed=plan.get("seed"))
+    for k, v in (("bpm", plan.get("bpm")), ("keyscale", _key(plan.get("keyscale"))), ("timesignature", _beats(plan.get("timesignature"))), ("duration", plan.get("duration"))):
+        out[k] = v or out[k]
+    if base["lyrics"] and not base["language"] and re.fullmatch(r"[a-z]{2,3}", plan.get("language") or ""):   # 연주곡은 "unknown"이라 거절된다
+        out["language"] = plan["language"]
+    if words.HANGUL.search(base["caption"]):               # 영어로 바꾸지 못한 설명은 계획을 쓴 뒤로는 읽지 않게 한다
+        out["plan_caption_prompt"] = True
+    return out
 
 
 class Flash:
@@ -213,8 +239,10 @@ class Flash:
 
     # ---------- 곡 만들기 ----------
     def song(self, dest: Path, progress: Progress = None, stop: Optional[Callable[[], bool]] = None, source: Optional[str] = None, keep: float = 0,
-             **fields: Any) -> Dict[str, Any]:
+             planned: Optional[Callable[[Dict[str, Any]], None]] = None, **fields: Any) -> Dict[str, Any]:
         """한 곡을 만들어 dest(.flac)에 저장한다. 악보가 있으면 같은 이름의 .abc도 저장한다.
+
+        Flash가 계획을 세우면(시작하고 2초쯤) planned에 알린다.
 
         source(Flash가 보관하는 곡의 ID)를 주면 그 곡의 앞 keep초를 남기고 뒤를 새로 만든다. 악보와 설정은 그 곡의 것을 쓴다.
         stop()이 참이 되면 멈추고 Cancelled를 낸다. 돌려주는 id는 Flash가 보관하는 원본의 ID다.
@@ -273,6 +301,8 @@ class Flash:
                 if k == "metadata":
                     meta = e.get("metadata") or {}
                     total = total or float(meta.get("duration") or 0)
+                    if planned:
+                        planned(meta)
                 elif k == "status" and e.get("seed") is not None:
                     seed = e["seed"]
                 elif k == "abc_final" or (k == "abc" and source):   # 이어 만든 곡은 원래 악보를 abc로 알려 준다
@@ -321,20 +351,66 @@ class Flash:
             dest.with_suffix(".abc").write_text(score, encoding="utf-8", newline="\n")
         return {"id": sid, "path": str(dest), "seed": seed, "meta": meta, "score": score}
 
-    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None, stop: Optional[Callable[[], bool]] = None) -> Iterator[Dict[str, Any]]:
-        """요청한 수만큼 차례로 만든다. 한 곡이 끝날 때마다 돌려준다"""
-        n = max(1, min(4, int(payload.get("batch_size") or 1)))
+    def plans(self, payload: Dict[str, Any], n: int = 4, progress: Progress = None, stop: Optional[Callable[[], bool]] = None) -> List[Dict[str, Any]]:
+        """곡은 만들지 않고 계획만 n개 받는다. 하나에 2초쯤 걸린다. 돌려주는 값을 payload의 plans에 넣으면 그대로 곡이 된다"""
+        port = self.find()
+        if not port:
+            raise FlashError("Flash가 꺼져 있습니다. 화면 위 'Flash 설정'에서 켜 주세요.")
+        base = {k: v for k, v in _fields(payload).items() if v not in (None, "")}
+        first = -1 if payload.get("use_random_seed", True) else int(payload["seed"] if payload.get("seed") is not None else -1)
+        out: List[Dict[str, Any]] = []
+        for i in range(n):
+            if progress:
+                progress(0.05 + 0.9 * i / n, f"계획을 세우는 중... ({i + 1}/{n})")
+            s = _call(port, "/api/sessions", dict(base, abc=False, music=False, **({"seed": first + i} if first >= 0 else {})))
+            try:
+                meta = self._plan(port, s["id"], progress, stop)
+            finally:                                       # 소리 없는 항목이 Flash 보관함에 남지 않게 지운다
+                threading.Thread(target=_discard, args=(port, s["id"]), daemon=True).start()
+            out.append({"caption": meta.get("caption") or base["caption"], "bpm": meta.get("bpm"), "keyscale": meta.get("keyscale") or "", "timesignature": str(meta.get("timesignature") or ""),
+                        "duration": meta.get("duration"), "language": str(meta.get("language") or ""), "seed": (s.get("options") or {}).get("seed")})
+        return out
+
+    def _plan(self, port: int, sid: str, progress: Progress, stop: Optional[Callable[[], bool]]) -> Dict[str, Any]:
+        """계획만 부탁한 요청이 끝나기를 기다린다"""
+        since, misses, meta, error = 0, 0, {}, None        # type: ignore[var-annotated]
+        while True:
+            if stop and stop():
+                raise Cancelled()
+            try:
+                r, misses = _call(port, f"/api/sessions/{sid}/events?since={since}", timeout=20), 0
+            except FlashError:                             # 줄을 선 동안은 기록이 없다
+                r = {"status": _call(port, f"/api/sessions/{sid}", timeout=20).get("status")}
+                misses = 0 if r["status"] == "queued" else misses + 1
+                if misses > 5:
+                    raise
+            if r.get("status") == "queued" and progress:
+                progress(0.05, "Flash가 다른 곡을 만들고 있어 차례를 기다리는 중...")
+            for e in r.get("events") or []:
+                since = max(since, e.get("seq") or 0)
+                if e.get("event") == "metadata":
+                    meta = e.get("metadata") or {}
+                elif e.get("event") == "error":
+                    error = e.get("message")
+            if r.get("status") in ("complete", "stopped", "failed", "paused") and not r.get("events"):
+                if meta:
+                    return meta
+                raise FlashError(f"계획을 받지 못했습니다({r['status']}). {error or ''}".strip())
+            if not r.get("events"):
+                time.sleep(0.25)
+
+    def generate(self, payload: Dict[str, Any], save_dir: Path, progress_cb: Progress = None, stop: Optional[Callable[[], bool]] = None,
+                 planned: Optional[Callable[[Dict[str, Any]], None]] = None) -> Iterator[Dict[str, Any]]:
+        """요청한 수만큼, 고른 계획(plans)이 있으면 계획마다 하나씩 차례로 만든다. 한 곡이 끝날 때마다 돌려준다"""
+        picks = payload.get("plans") or []
+        n = len(picks) or max(1, min(4, int(payload.get("batch_size") or 1)))
         seed = -1 if payload.get("use_random_seed") else int(payload["seed"] if payload.get("seed") is not None else -1)
-        sung, lang = not payload.get("instrumental"), payload.get("vocal_language")
+        base = _fields(payload)
         for i in range(n):
             t = time.time()
             cb = (lambda p, s, i=i: progress_cb((i + p) / n, s + (f" ({i + 1}/{n})" if n > 1 else ""))) if progress_cb else None
-            r = self.song(
-                save_dir / f"flash_{i + 1}.flac", cb, stop, caption=payload.get("caption") or "",
-                lyrics=payload.get("lyrics") if sung else None, language=lang if sung and lang != "unknown" else None,
-                duration=payload.get("duration") or None, bpm=payload.get("bpm") or None, keyscale=_key(payload.get("keyscale")),
-                timesignature=int(payload["timesignature"]) if payload.get("timesignature") else None, seed=seed + i if seed >= 0 else None, abc=True,
-            )
+            f = _planned(picks[i], base) if picks else dict(base, seed=seed + i if seed >= 0 else None)
+            r = self.song(save_dir / f"flash_{i + 1}.flac", cb, stop, planned=planned, abc=True, **f)
             yield dict(r, elapsed=round(time.time() - t, 1))
 
 

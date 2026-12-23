@@ -1,6 +1,7 @@
 /* ACE Music V1 Flash: 켜고 끄기, 곡 만들기. 켜는 것은 사용자가 눌렀을 때만 한다 */
 
-const flash = { on: false, s: {} };
+const flash = { on: false, s: {}, plans: [], picked: new Set(), asked: "" };
+const PLANS = 4; // 한 번에 받는 계획 수. 하나에 2초쯤 걸린다
 
 const flashSays = (s) =>
   s.running ? (s.readiness === "ready" ? (s.busy ? "곡을 만드는 중" : "켜짐") : "켜는 중") : s.starting ? "켜는 중" : s.installed ? "꺼짐" : s.program ? "설치가 덜 끝남" : "설치 안 됨";
@@ -52,15 +53,12 @@ async function flashStart() {
   }
 }
 
-/** 생성 단추. 간편 탭은 연주곡만 만든다 */
-async function flashGenerate() {
+/** 화면에 적은 설정. 간편 탭은 연주곡만 만든다 */
+function flashForm() {
   const simple = state.mode === "simple";
   const instrumental = simple || $("instrumental-toggle").checked;
   const caption = $(simple ? "simple-query" : "caption-input").value.trim();
   const lyrics = instrumental ? "" : $("lyrics-input").value.trim();
-  if (!caption) return showToast("어떤 곡인지 설명을 적어 주세요.", "error");
-  if (!instrumental && !lyrics) return showToast("가사를 적거나 연주곡 모드를 켜 주세요.", "error");
-  if (!(await flashEnsure())) return;
   const num = (id) => (parseFloat($(id).value) > 0 ? parseFloat($(id).value) : null);
   const body = {
     title: $(simple ? "simple-title" : "track-title").value.trim(), caption, lyrics, instrumental,
@@ -69,7 +67,111 @@ async function flashGenerate() {
     batch_size: simple ? 1 : parseInt($("meta-batch").value, 10) || 1, seed: simple ? -1 : parseInt($("adv-seed").value, 10), use_random_seed: simple || $("adv-random-seed").checked,
   };
   if (!Number.isFinite(body.seed)) body.seed = -1;
-  await flashMake("/api/generate", body);
+  return body;
+}
+
+function flashReady(body) {
+  if (!body.caption) showToast("어떤 곡인지 설명을 적어 주세요.", "error");
+  else if (!body.instrumental && !body.lyrics) showToast("가사를 적거나 연주곡 모드를 켜 주세요.", "error");
+  else return flashEnsure();
+  return false;
+}
+
+/** 생성 단추. 고른 계획이 있으면 그 계획대로 만든다 */
+async function flashGenerate() {
+  const body = flashForm();
+  const picked = planLive() ? flash.plans.filter((_, i) => flash.picked.has(i)) : [];
+  if (!(await flashReady(body))) return;
+  if (!(await flashMake("/api/generate", { ...body, plans: picked }))) return;
+  picked.forEach((p) => (p.made = true));
+  flash.picked.clear();
+  planShow();
+}
+
+// ---------- 계획 먼저 보기 ----------
+
+/** 계획을 바꾸는 설정만. 제목이나 곡 수를 고쳐도 받은 계획은 그대로 쓴다 */
+const planKey = () => {
+  const { title, batch_size, seed, use_random_seed, ...rest } = flashForm();
+  return JSON.stringify(rest);
+};
+const planLive = () => flash.plans.length > 0 && flash.asked === planKey();
+
+function planSet(plans, pick = false) {
+  flash.plans = plans;
+  flash.picked = new Set(pick ? plans.map((_, i) => i) : []);
+  flash.asked = planKey();
+  planShow();
+}
+
+/** 계획을 우리말 꼬리표로. 요청한 것이 먼저, 요청했는데 빠진 것은 따로 */
+function planTags(p) {
+  const tag = (cls, text) => `<span class="plan-tag ${cls}">${escapeHtml(text)}</span>`;
+  return `<div class="plan-tags">${(p.tags || []).map((t) => tag(t.asked ? "asked" : "", t.label)).join("")}${p.voice ? tag("lost", "목소리가 들어갈 수 있음") : ""}</div>${
+    p.missing?.length ? `<div class="plan-tags"><span class="hint">빠진 것</span>${p.missing.map((t) => tag("lost", t)).join("")}</div>` : ""}`;
+}
+
+function planShow() {
+  const live = planLive();
+  const n = live ? flash.picked.size : 0;
+  $("btn-generate").textContent = state.mode === "vox" ? "🎤 세 가지 안 만들기" : n ? `🎵 고른 계획${n > 1 ? ` ${n}개로` : "으로"} 만들기` : state.mode === "simple" ? "🎵 연주곡 만들기" : "🎵 곡 만들기";
+  $("btn-plan").textContent = flash.plans.length ? "👀 다른 계획 보기" : "👀 계획 먼저 보기";
+  $("plan-box").classList.toggle("hidden", state.mode === "vox" || !flash.plans.length);
+  $("plan-box").classList.toggle("stale", !live);
+  $("plan-hint").textContent = live
+    ? "마음에 드는 계획을 고르면 그대로 곡을 만듭니다. 여러 개 골라도 됩니다. 색이 있는 말은 요청한 것입니다."
+    : "설명이나 설정을 바꿔서 이 계획은 쓸 수 없습니다. '다른 계획 보기'로 다시 받거나 바꾼 것을 되돌리세요.";
+  const open = [...$("plan-list").querySelectorAll("details")].map((d) => d.open);
+  $("plan-list").innerHTML = flash.plans.map((p, i) => {
+    const facts = [p.bpm && `${p.bpm} BPM`, p.keyscale, p.timesignature && `${p.timesignature}박자`, p.duration && `약 ${fmtTime(p.duration)}`].filter(Boolean).join(" · ");
+    const on = live && flash.picked.has(i);
+    return `<div class="plan-card ${on ? "on" : ""}">
+      <button type="button" class="plan-pick" data-plan="${i}" aria-pressed="${on}" ${live ? "" : "disabled"}>
+        <span class="plan-facts"><strong>계획 ${i + 1}</strong> ${escapeHtml(facts)}${p.made ? " · 만들었음" : ""}<span class="plan-check">${on ? "✓ 고름" : "고르기"}</span></span>
+        ${planTags(p)}
+      </button>
+      <details ${open[i] ? "open" : ""}><summary>Flash가 쓴 계획 (영어)</summary><p lang="en">${escapeHtml(p.caption)}</p></details>
+    </div>`;
+  }).join("");
+}
+
+async function flashPlan() {
+  const body = flashForm();
+  const asked = planKey();                                   // 받는 동안 설정을 고치면 쓸 수 없는 계획이 된다
+  if (!(await flashReady(body))) return;
+  try {
+    const { job_id } = await apiFetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, use_random_seed: body.use_random_seed || flash.plans.length > 0, count: PLANS }) }); // 시드를 정해 두었어도 다시 누르면 다른 계획이 나오게
+    const res = await pollJob(job_id);
+    flash.plans = res.plans;
+    $("plan-list").textContent = "";
+    flash.picked = new Set();
+    flash.asked = asked;
+    planShow();
+    $("plan-box").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    showToast(err.message, err.cancelled ? "info" : "error", 9000);
+  } finally {
+    flashRefresh();
+  }
+}
+
+/** 한국어로 적은 설명이 어떤 영어로 가는지 바로 보여 준다 */
+const SAID = { "simple-query": "simple-said", "caption-input": "caption-said" };
+async function said(id) {
+  const text = $(id).value.trim();
+  const box = $(SAID[id]);
+  if (!/[가-힣]/.test(text)) return box.classList.add("hidden");
+  try {
+    const r = await apiFetch("/api/describe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if ($(id).value.trim() !== text) return;                 // 그 사이 더 적었다
+    box.textContent = r.changed
+      ? `Flash에 보내는 글: ${r.text}${r.unknown.length ? `\n모르는 말이라 뺐습니다: ${r.unknown.join(", ")} (영어로 적으면 들어갑니다)` : ""}`
+      : "아는 말이 없어 한국어 그대로 보냅니다. Flash가 엉뚱하게 읽을 수 있으니 장르와 악기를 적어 주세요.";
+    box.classList.toggle("lost", !r.changed || r.unknown.length > 0);
+    box.classList.remove("hidden");
+  } catch (err) {
+    box.classList.add("hidden");
+  }
 }
 
 /** 재생 위치까지는 두고 그 뒤를 새로 만든다 */
@@ -93,9 +195,11 @@ async function flashMake(path, body) {
     if (made) selectTrack(made, true);
     showToast(`곡을 만들었습니다 (${res.elapsed}초).`, "success");
     (res.notes || []).forEach((n) => showToast(n, "info", 14000));
+    return true;
   } catch (err) {
     showToast(err.message, err.cancelled ? "info" : "error", 9000);
     loadTracks(); // 여러 곡 중 먼저 끝난 곡은 남아 있다
+    return false;
   } finally {
     flashRefresh();
   }
@@ -108,6 +212,23 @@ async function flashMake(path, body) {
   $("btn-open-flash").addEventListener("click", open);
   $("btn-close-flash").addEventListener("click", () => modal.classList.add("hidden"));
   modal.addEventListener("click", (e) => e.target === modal && modal.classList.add("hidden"));
+  $("btn-plan").addEventListener("click", flashPlan);
+  $("btn-plan-clear").addEventListener("click", () => planSet([]));
+  $("plan-list").addEventListener("click", (e) => {
+    const i = e.target.closest("[data-plan]")?.dataset.plan;
+    if (i === undefined) return;
+    if (!flash.picked.delete(+i)) flash.picked.add(+i);
+    planShow();
+    $("plan-list").querySelector(`[data-plan="${i}"]`)?.focus();
+  });
+  const composer = document.querySelector(".composer-body");
+  let wait = 0;
+  const changed = (e) => {
+    if (flash.plans.length && !e.target.closest("#plan-box")) planShow();
+    if (SAID[e.target.id]) { clearTimeout(wait); wait = setTimeout(said, 350, e.target.id); }
+  };
+  composer.addEventListener("input", changed);
+  composer.addEventListener("change", changed);
   $("btn-flash-start").addEventListener("click", () => {
     modal.classList.add("hidden");
     flashStart();

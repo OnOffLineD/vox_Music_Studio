@@ -117,10 +117,14 @@ def melody(ev, chord_at, lo, hi, shape, rng, noise, prev=None, close=False, per=
         for j, p in enumerate(P):
             pc = int(p) % 12
             u = 0 if pc in h["scale"] else 60
-            if pc not in h["tones"]:
+            if pc in h.get("more", ()):                      # 7음처럼 화음에 더 든 음(악보에서 읽은 화음에만 있다)
+                u += .3
+            elif pc not in h["tones"]:
                 u += 3.2 if strong else .55
             elif strong and pc == h["tones"][0] and i < n - 1:
                 u += .25
+            if pc in h.get("avoid", ()):                     # 반주와 반음으로 부딪히는 음
+                u += 1.5 if strong else .35
             if i == n - 1:
                 u += 0 if (pc == h["tones"][0] if close else pc in h["tones"][1:]) else 1.2
             U[i, j] = u + .2 * abs(p - tgt)

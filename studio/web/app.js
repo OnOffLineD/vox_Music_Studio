@@ -172,6 +172,8 @@ function resetCustomFields(silent = false) {
   $("adv-random-seed").checked = true;
   syncInstrumentalUI();
   updateActiveParamsBar();
+  said("caption-input");
+  planShow();
   if (!silent) showToast("입력창과 BPM/키 설정을 초기화했습니다 (모두 자동).", "info");
 }
 
@@ -185,7 +187,8 @@ function setMode(mode) {
   $("section-custom").classList.toggle("hidden", mode !== "custom");
   voxEnter(mode === "vox");
 
-  $("btn-generate").textContent = { simple: "🎵 연주곡 만들기", custom: "🎵 곡 만들기", vox: "🎤 세 가지 안 만들기" }[mode];
+  $("btn-plan").classList.toggle("hidden", mode === "vox");
+  planShow();
   updateActiveParamsBar();
 }
 
@@ -197,7 +200,11 @@ function setBusy(busy, stage = "", progress = 0) {
 
   const box = $("job-progress-box");
   box.classList.toggle("hidden", !busy);
-  if (!busy) $("btn-job-cancel").classList.add("hidden");
+  $("btn-plan").disabled = busy;
+  if (!busy) {
+    $("btn-job-cancel").classList.add("hidden");
+    $("job-plan").classList.add("hidden");
+  }
   if (busy) {
     $("job-stage-text").textContent = stage || "작업 진행 중...";
     const pct = Math.round((progress || 0) * 100);
@@ -216,6 +223,8 @@ async function pollJob(jobId) {
         const job = await apiFetch(`/api/jobs/${jobId}`);
         setBusy(true, job.cancel ? "멈추는 중..." : job.stage, job.progress);
         $("btn-job-cancel").classList.toggle("hidden", !job.can_cancel || job.cancel);
+        $("job-plan").classList.toggle("hidden", !job.plan);
+        if (job.plan) $("job-plan").innerHTML = `<span class="hint">Flash의 계획${job.can_cancel ? ". 원하던 곡이 아니면 지금 멈춰도 됩니다" : ""}</span>${planTags(job.plan)}`;
         if (job.status === "completed") {
           clearInterval(timer);
           state.activeJobId = null;
@@ -245,6 +254,10 @@ async function loadTracks() {
   if (state.favOnly) params.set("favorite", "true");
   const data = await apiFetch(`/api/tracks?${params.toString()}`);
   state.tracks = data.tracks || [];
+  if (data.notice && data.notice !== state.notice) {   // 깨진 목록을 되돌렸을 때
+    state.notice = data.notice;
+    showToast(data.notice, "error", 20000);
+  }
   renderTrackList();
 }
 
@@ -325,6 +338,9 @@ async function selectTrack(track, autoPlay = false) {
   $("stage-caption").textContent = track.caption || "스타일 설명 없음";
   $("stage-cover").style.background = hashGradient(track.id + track.title);
   $("stage-lyrics-text").textContent = track.lyrics?.trim() || "(가사 없음 / 연주곡)";
+  const plan = track.metas?.plan;
+  $("stage-plan").classList.toggle("hidden", !plan);
+  $("stage-plan").innerHTML = plan ? `<strong>Flash의 계획</strong>${planTags(plan)}<p class="hint" lang="en">${escapeHtml(plan.caption)}</p>` : "";
 
   const badges = [];
   if (track.duration) badges.push(fmtTime(track.duration));
@@ -377,7 +393,7 @@ function applyTrackParams(track) {
   const same = p.engine === "flash"; // Flash 곡은 요청한 값과 시드를 그대로 넣어야 같은 곡이 나온다
   resetCustomFields(true);
   $("track-title").value = track.title;
-  $("caption-input").value = p.caption || track.caption || "";
+  $("caption-input").value = p.sent || p.caption || track.caption || ""; // 실제로 보낸 글이라야 같은 곡이 나온다
   $("instrumental-toggle").checked = Boolean(p.instrumental);
   $("lyrics-input").value = p.instrumental ? "" : (p.lyrics || track.lyrics || "");
   $("meta-bpm").value = (same ? p.bpm : m.bpm || p.bpm) || "";
@@ -390,7 +406,15 @@ function applyTrackParams(track) {
   $("adv-seed").value = fixed ? track.seed : "-1";
   syncInstrumentalUI();
   setMode("custom");
-  showToast(fixed ? "설정과 시드를 불러왔습니다. 새로 뽑으려면 '시드'에서 랜덤을 켜세요." : "설명과 설정을 불러왔습니다. 이전 엔진의 곡이라 같은 소리가 나오지는 않습니다.", "info", 6000);
+  flash.plans = [];
+  if (same && p.plan) planSet([{ tags: [], missing: [], ...m.plan, ...p.plan }], true);
+  else planShow();
+  said("caption-input");
+  const raw = same && !p.sent && /[가-힣]/.test(p.caption || "");   // 한국어를 그대로 보내던 때의 곡
+  showToast(!same ? "설명과 설정을 불러왔습니다. 이전 엔진의 곡이라 같은 소리가 나오지는 않습니다."
+    : raw ? "설정을 불러왔습니다. 이제 한국어 설명은 영어로 바꿔 보내므로 같은 곡이 나오지는 않습니다."
+    : p.plan ? "설정과 고른 계획을 불러왔습니다. 계획을 끄면 새로 뽑습니다."
+    : "설정과 시드를 불러왔습니다. 새로 뽑으려면 '시드'에서 랜덤을 켜세요.", "info", 6000);
 }
 
 async function toggleFavorite(track) {
@@ -433,15 +457,15 @@ function bindEvents() {
   });
 
   // Style chips
-  $("style-chips").addEventListener("click", (e) => {
-    const chip = e.target.closest(".chip");
-    if (!chip) return;
-    const tag = chip.dataset.tag;
-    const input = $("caption-input");
-    const cur = input.value.trim();
-    if (cur.toLowerCase().includes(tag.toLowerCase())) return;
+  document.querySelectorAll(".chip-palette").forEach((box) => box.addEventListener("click", (e) => {
+    const tag = e.target.closest(".chip")?.dataset.tag;
+    if (!tag) return;
+    const input = $(box.dataset.for);
+    const cur = input.value.trim().replace(/,$/, "");
+    if (cur.toLowerCase().split(/\s*,\s*/).includes(tag.toLowerCase())) return;
     input.value = cur ? `${cur}, ${tag}` : tag;
-  });
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }));
 
   // Lyric structure tag buttons
   document.querySelectorAll(".tag-btn").forEach((btn) => {

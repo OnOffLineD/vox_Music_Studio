@@ -339,7 +339,7 @@ function voxLeft() {
   $("vox-unsure").classList.toggle("hidden", !a.unsure);
   $("vox-unsure").textContent = `첫 박이 확실하지 않습니다. 마디가 어긋나게 들리면 아래 '박자 고치기'에서 첫 박 밀기를 ${a.alt_shift}로 바꿔 보세요.`;
   $("vox-sections").innerHTML = can ? a.sections.map((s, i) =>
-    `<button type="button" class="vox-section" data-i="${i}" title="여기부터 듣기">${s.from}–${s.to}마디 · ${s.level}<small>${fmtTime(s.sec)} · ${escapeHtml(s.key)}</small></button>`).join("") : "";
+    `<button type="button" class="vox-section" data-i="${i}" title="여기부터 듣기">${s.from}–${s.to}마디 · ${s.part ? `${escapeHtml(s.part)} · ` : ""}${s.level}<small>${fmtTime(s.sec)} · ${escapeHtml(s.key)}</small></button>`).join("") : "";
 }
 
 /** 한 줄의 음을 작은 그림으로. words가 있으면 글자도 적는다 */
