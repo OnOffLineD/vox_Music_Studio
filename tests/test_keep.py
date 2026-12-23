@@ -16,7 +16,7 @@ def add(lib, n):
     f = lib.songs_dir / f"gen_{n}" / "flash_1.flac"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"x")
-    return lib.add_track(file_path=str(f), title=f"곡 {n}", caption="c", lyrics="가사", task_type="t", params={"bpm": 90}, metas={}, model_info={}, flash_id=f"id{n}")
+    return lib.add_track(file_path=str(f), title=f"곡 {n}", caption="c", lyrics="가사", params={"bpm": 90}, metas={}, flash_id=f"id{n}")
 
 
 def titles(lib):

@@ -141,7 +141,7 @@ class Flash:
             if time.time() - self._seen[0] < 2:
                 return self._seen[1]
             exe = setup.find_exe()
-            out: Dict[str, Any] = {"installed": setup.ready(), "program": bool(exe), "running": False, "readiness": "off", "busy": False, "starting": self.starting, "home": str(setup.HOME)}
+            out: Dict[str, Any] = {"installed": setup.ready(), "program": bool(exe), "running": False, "readiness": "off", "busy": False, "starting": self.starting}
             port = self.find()
             if port:
                 try:

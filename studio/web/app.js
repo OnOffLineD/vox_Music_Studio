@@ -330,6 +330,31 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+/** 듣던 파일을 놓아준다. Windows는 재생 중인 파일을 바꾸거나 지우지 못한다 */
+function audioRelease() {
+  audioEl.pause();
+  audioEl.removeAttribute("src");
+  audioEl.load();
+  state.mainPeaks = null;
+  drawMainWaveform();
+  $("btn-play").textContent = "▶";
+  $("time-current").textContent = $("time-total").textContent = "0:00";
+}
+
+/** 고른 곡이 없는 처음 상태로 */
+function stageClear() {
+  audioRelease();
+  state.activeTrack = null;
+  $("stage-title").textContent = "트랙을 선택하거나 새 음악을 생성하세요";
+  $("stage-caption").textContent = $("stage-badges").innerHTML = "";
+  $("stage-cover").style.background = "";
+  $("stage-lyrics-text").textContent = "가사 없음";
+  $("stage-plan").classList.add("hidden");
+  ["btn-stage-reuse", "btn-stage-retake", "btn-stage-vox"].forEach((id) => ($(id).disabled = true));
+  $("btn-stage-download").classList.add("disabled");
+  $("waveform-empty").classList.remove("hidden");
+}
+
 async function selectTrack(track, autoPlay = false) {
   state.activeTrack = track;
   renderTrackList();
@@ -360,19 +385,16 @@ async function selectTrack(track, autoPlay = false) {
 
   audioEl.src = track.audio_url;
   audioEl.load();
+  audioEl.playbackRate = parseFloat($("playback-rate").value) || 1; // 새 파일을 열면 1배로 돌아간다
   $("waveform-empty").classList.add("hidden");
   state.mainPeaks = null;
   drawMainWaveform();
 
   const decoded = await extractPeaks(track.audio_url, 200);
-  if (state.activeTrack?.id === track.id) {
-    state.mainPeaks = decoded.peaks;
-    drawMainWaveform();
-  }
-
-  if (autoPlay) {
-    audioEl.play().catch(() => {});
-  }
+  if (state.activeTrack?.id !== track.id) return;   // 그 사이 다른 것을 골랐거나 지웠다
+  state.mainPeaks = decoded.peaks;
+  drawMainWaveform();
+  if (autoPlay) audioEl.play().catch(() => {});
 }
 
 /** 악보의 빠르기가 계획과 다르면 함께 보여 준다 */
@@ -432,15 +454,9 @@ async function toggleFavorite(track) {
 
 async function deleteTrack(track) {
   if (!confirm(`"${track.title}" 트랙을 삭제할까요? (오디오 파일도 함께 삭제됩니다)`)) return;
+  if (state.activeTrack?.id === track.id) stageClear();
   try {
     await apiFetch(`/api/tracks/${track.id}`, { method: "DELETE" });
-    if (state.activeTrack?.id === track.id) {
-      audioEl.pause();
-      state.activeTrack = null;
-      state.mainPeaks = null;
-      $("waveform-empty").classList.remove("hidden");
-      drawMainWaveform();
-    }
     await loadTracks();
     showToast("트랙이 삭제되었습니다.");
   } catch (err) {

@@ -11,6 +11,7 @@ import unittest
 from multiprocessing import Pool
 
 import numpy as np
+import soundfile as sf
 
 from common import LYRICS, score_of, song, temp, tools, varied
 
@@ -265,6 +266,13 @@ class Words(unittest.TestCase):
         for text, want in SAID.items():
             with self.subTest(text):
                 self.assertEqual("".join(s for s, *_ in V.L.syllables(text)[0]), want)
+
+    def test_too_quiet_sound_is_explained(self):
+        V, d = tools(), temp("quiet")
+        x, sr = sf.read(song(0, d)["file"])
+        sf.write(str(d / "q.wav"), x * .0025, sr, subtype="FLOAT")
+        with self.assertRaisesRegex(V.A.UserError, "소리가 너무 작아"):
+            V.analysis(str(d / "q.wav"), out_dir=str(d), name="q")
 
     def test_too_long_lyrics_are_explained(self):
         V, d = tools(), temp("long")

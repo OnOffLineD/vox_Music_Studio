@@ -17,16 +17,18 @@ STUDIO_DIR = Path(__file__).resolve().parent
 if str(STUDIO_DIR) not in sys.path:
     sys.path.insert(0, str(STUDIO_DIR))
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import keep
 import log
 import words
 from flash import Cancelled, Flash, guard
 from log import LOG
-from library import TrackLibrary
+from library import TrackLibrary, seconds
 from vox import V, make_router
 
 PROJECT_ROOT = STUDIO_DIR.parent
@@ -95,16 +97,6 @@ def _cancelled(job_id: str) -> bool:
         return bool(jobs.get(job_id, {}).get("cancel"))
 
 
-def _probe_audio_duration(file_path: str) -> Optional[float]:
-    try:
-        import soundfile as sf
-
-        info = sf.info(file_path)
-        return round(float(info.duration), 2)
-    except Exception:
-        return None
-
-
 def _inside(base: Path, name: str) -> Optional[Path]:
     """base 안에 있는 파일이면 그 경로"""
     target = (base / name).resolve()
@@ -124,6 +116,25 @@ def _resolve_audio_ref(ref: Optional[str]) -> Optional[str]:
 
 
 # ----------------------------- 요청 형식 -----------------------------
+
+FIELDS = {"bpm": "BPM", "duration": "길이", "seed": "시드", "caption": "설명", "batch_size": "동시 생성 수", "per": "박자", "shift": "첫 박 밀기", "transpose": "반음"}
+
+
+@app.exception_handler(RequestValidationError)
+def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """받을 수 없는 값. 화면은 detail을 그대로 보여 주므로 목록 대신 글로 바꾼다"""
+    e = exc.errors()[0]
+    name, say = str(e["loc"][-1]), {"greater_than_equal": "{ge:g} 이상으로 적어 주세요", "less_than_equal": "{le:g} 이하로 적어 주세요",
+                                    "int_from_float": "소수점 없이 적어 주세요", "string_too_long": "{max_length}자까지만 됩니다"}
+    what = say.get(e["type"], "값을 확인해 주세요").format(**(e.get("ctx") or {}))
+    return JSONResponse({"detail": f"{FIELDS.get(name, name)}: {what}."}, status_code=422)
+
+
+@app.exception_handler(keep.KeepError)
+def not_kept(_: Request, exc: keep.KeepError) -> JSONResponse:
+    """파일을 읽거나 쓰거나 지우지 못했을 때 까닭을 화면에 보여 준다"""
+    LOG.warning("%s", exc)
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 class FlashStartRequest(BaseModel):
@@ -304,7 +315,7 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
 
             for song in flash.generate(payload, folder, _on_progress, lambda: _cancelled(job["id"]), _on_plan):  # 한 곡이 끝날 때마다 바로 라이브러리에 넣는다
                 meta, score = song["meta"], _score_facts(song["path"])
-                duration, bpm = _probe_audio_duration(song["path"]), meta.get("bpm") or req.bpm
+                duration, bpm = seconds(song["path"]), meta.get("bpm") or req.bpm
                 lang = meta.get("language")
                 found = _notes(req, bpm, duration, score)
                 metas = {
@@ -325,10 +336,8 @@ def generate_endpoint(req: GenerateRequest) -> Dict[str, Any]:
                     title=f"{title} #{len(made) + 1}" if count > 1 else title,
                     caption=req.caption,
                     lyrics=req.lyrics,
-                    task_type="text2music",
                     params=params,
                     metas=metas,
-                    model_info={"dit_model": "ACE Music V1 Flash", "lm_model": None},
                     duration_sec=duration,
                     seed=song["seed"],
                     flash_id=song["id"],
@@ -369,11 +378,11 @@ def retake_endpoint(req: RetakeRequest) -> Dict[str, Any]:
                               source=track["flash_id"], keep=req.seconds)
             elapsed = round(time.time() - t, 1)
             made = library.add_track(
-                file_path=song["path"], title=title, caption=track.get("caption") or "", lyrics=track.get("lyrics") or "", task_type="retake",
+                file_path=song["path"], title=title, caption=track.get("caption") or "", lyrics=track.get("lyrics") or "",
                 # 설정 불러오기는 원래 곡의 설정과 시드를 쓴다. 이어 만든 곡은 시드만으로 다시 나오지 않는다
                 params=dict(track.get("params") or {}, retake={"from": track["id"], "seconds": req.seconds, "seed": song["seed"]}),
-                metas=dict(track.get("metas") or {}, elapsed=elapsed, notes=[]), model_info=track.get("model_info") or {},
-                duration_sec=_probe_audio_duration(song["path"]), seed=track.get("seed"), flash_id=song["id"],
+                metas=dict(track.get("metas") or {}, elapsed=elapsed, notes=[]),
+                duration_sec=seconds(song["path"]), seed=track.get("seed"), flash_id=song["id"],
             )
             _update_job(job["id"], status="completed", progress=1.0, stage=f"완료 ({elapsed}초)", result={"tracks": [made], "elapsed": elapsed, "notes": []})
         except Exception as exc:
@@ -418,13 +427,7 @@ async def upload_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
     with open(dest, "wb") as out:
         shutil.copyfileobj(file.file, out)
 
-    duration = _probe_audio_duration(str(dest))
-    return {
-        "filename": safe_name,
-        "original_name": orig_name,
-        "audio_url": f"/api/uploads/{safe_name}",
-        "duration": duration,
-    }
+    return {"filename": safe_name, "original_name": orig_name}
 
 
 @app.get("/api/tracks")
@@ -462,14 +465,6 @@ def serve_song(file_path: str) -> FileResponse:
     target = _inside(SONGS_DIR, file_path) or _inside(OLD_DIR, file_path)
     if not target:
         raise HTTPException(status_code=404, detail="오디오 파일을 찾을 수 없습니다.")
-    return FileResponse(target)
-
-
-@app.get("/api/uploads/{filename}")
-def serve_uploaded_audio(filename: str) -> FileResponse:
-    target = _inside(UPLOADS_DIR, Path(filename).name)
-    if not target:
-        raise HTTPException(status_code=404, detail="업로드된 오디오 파일을 찾을 수 없습니다.")
     return FileResponse(target)
 
 

@@ -224,7 +224,7 @@ def make_router(
             if a.get("wav") and not os.path.isfile(a["wav"]):
                 V.straighten(a, [str(d / ORIG / src)])
 
-    def with_score(d: Path, f: Path, path: Optional[str]) -> None:
+    def with_score(f: Path, path: Optional[str]) -> None:
         """Flash가 곡과 함께 쓴 악보(.abc)를 반주 사본 옆에 둔다. 전주, 절, 후렴의 자리가 적혀 있어 가사를 놓을 때 쓴다"""
         if not path or not os.path.isfile(path):              # 라이브러리에서 지운 곡
             return
@@ -236,7 +236,7 @@ def make_router(
         """악보를 함께 두기 전에 만든 작업: 라이브러리에 곡이 남아 있으면 이제 가져온다"""
         f = d / ORIG / src["file"]
         if src.get("ref") and f.is_file() and not f.with_suffix(".abc").exists():
-            with_score(d, f, resolve_audio(src["ref"]))
+            with_score(f, resolve_audio(src["ref"]))
             a = d / f"{d.name}.analysis.json"
             if f.with_suffix(".abc").exists() and a.exists():
                 V._save(str(a), {**V._load(str(a)), "divided": 0})   # 구간을 악보대로 다시 나눈다
@@ -275,7 +275,7 @@ def make_router(
         out: Dict[str, Any] = {
             "name": name, "title": m.get("title") or name, "source": m.get("source"), "lyrics": m.get("lyrics", ""),
             "range": m.get("range", "C4-D5"), "seed": m.get("seed", 0), "opts": m.get("opts", {}), "warnings": m.get("warnings", []),
-            "folder": str(d), "caption": m.get("caption", ""), "backings": m.get("backings") or [], "backing": m.get("backing"), "analysis": None, "variants": {}, "chosen": None, "can_undo": any((d / HISTORY).glob("*.json")),
+            "caption": m.get("caption", ""), "backings": m.get("backings") or [], "backing": m.get("backing"), "analysis": None, "variants": {}, "chosen": None, "can_undo": any((d / HISTORY).glob("*.json")),
         }
         src = out["source"] or {}
         if src.get("file") and (d / ORIG / src["file"]).exists():
@@ -289,9 +289,8 @@ def make_router(
         top = max(s[2] for s in a["sections"])
         out["analysis"] = {
             "bpm": a["bpm"], "bpm_range": a.get("bpm_range"), "per": a["per"], "bars": a["bars"], "grid": a["grid"],
-            "key": V.key_label(a, 0, a["bars"]), "unsure": a.get("conf", 1) < 0.2, "alt_shift": a.get("alt_shift", 0), "alt_bpm": a.get("alt_bpm") or [],
+            "key": V.key_label(a, 0, a["bars"]), "unsure": a.get("conf", 1) < 0.2, "alt_shift": a.get("alt_shift", 0),
             "wav": url(d, Path(a["wav"])) if a.get("wav") and os.path.isfile(a["wav"]) else None,
-            "wav_name": os.path.basename(a["wav"]) if a.get("wav") else None,
             "orig": V.orig_at(a),           # 원래 반주(또는 Flash 노래) 파일을 그대로 놓을 자리
             "sections": [{"from": s + 1, "to": e, "sec": round(a["grid"][min(s * a["per"], len(a["grid"]) - 1)], 2), "key": V.key_label(a, s, e),
                           "level": "크게" if l > top - 3 else "보통" if l > top - 12 else "작게", "part": V.PART_KO.get(p or "", p)}
@@ -430,12 +429,13 @@ def make_router(
 
         def work() -> Dict[str, Any]:
             d = folder(name, must=False)
+            new = not d.exists()
             o = d / ORIG
             o.mkdir(parents=True, exist_ok=True)
             f = o / Path(path).name
             if not (f.exists() and f.samefile(path)):     # 라이브러리에서 지워도 작업은 남도록 사본을 둔다
                 shutil.copy2(path, f)
-            with_score(d, f, path)
+            with_score(f, path)
             fa = d / f"{name}.analysis.json"
             before = V._load(str(fa)).get("key") if fa.exists() else None
             args = dict(beats_per_bar=req.per, downbeat_shift=req.shift, name=name)
@@ -457,7 +457,7 @@ def make_router(
                     for x in list(tmp.iterdir()):
                         patient(lambda x=x: os.replace(x, d / x.name))
             except Exception:
-                if not req.name:                          # 처음부터 실패한 작업은 목록에 남기지 않는다
+                if new:                                   # 처음부터 실패한 작업은 목록에 남기지 않는다. 전부터 있던 작업은 지우지 않는다
                     shutil.rmtree(d, ignore_errors=True)
                 raise
             finally:
@@ -680,6 +680,7 @@ def make_router(
 
         def work() -> Dict[str, Any]:
             d = folder(name, must=False)
+            new = not d.exists()
             (d / ORIG).mkdir(parents=True, exist_ok=True)
             f, g = d / ORIG / f"{name}.abc", d / ORIG / f"{name}_노래{Path(path).suffix}"
             try:
@@ -687,7 +688,8 @@ def make_router(
                 shutil.copy2(path, g)
                 text = V.tool_import(str(f), name=name, out_dir=str(d), lyrics=req.lyrics if V.L.parse(req.lyrics) else None, song=str(g))
             except Exception:
-                shutil.rmtree(d, ignore_errors=True)
+                if new:
+                    shutil.rmtree(d, ignore_errors=True)
                 raise
             put_meta(d, title=req.title or name, lyrics=req.lyrics, caption=req.caption, source={"ref": req.ref, "score": f.name, "song": g.name}, warnings=warned(text))
             return describe(name)

@@ -140,7 +140,7 @@ def write(notes, harmony, bpm, per, bars, sections, vocal=True):
             n += 1
         if b + 1 in sections:
             o.append("% " + sections[b + 1])
-        line, i = "", 0
+        line = ""
         for m in range(b, b + n):
             p, e, last = m * bt, (m + 1) * bt, None
             cut = sorted({p, e, p + half} | {x for s, t, _ in N for x in (s, t) if p < x < e})

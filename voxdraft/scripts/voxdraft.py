@@ -20,7 +20,6 @@ import midi
 import preview as V
 import score
 
-VERSION = "0.6.0"
 TPQ = M.TPQ
 DIVIDED = 2         # 구간을 나누고 악보를 읽는 방법의 판. 예전 방법으로 만든 분석은 다음에 쓸 때 구간과 악보의 화음만 다시 정한다
 SAME = .68          # 악보의 화음과 소리가 이보다 덜 맞으면 다른 곡의 악보로 본다(Flash 8곡: 제 악보 0.74 이상, 서로 바꾼 악보 0.63 이하)
@@ -364,11 +363,6 @@ def _need(d, syl, auto=False, tight=False):
     return next((s for s in (1, 2, 4, 8) if s >= least and beats <= s * per), 8)
 
 
-def _span(d, ln, syl):
-    """이 줄이 차지하려는 마디 수: [9/4]처럼 적었으면 그 값"""
-    return ln.get("span") or _need(d, syl)
-
-
 def _room(d, ln):
     """줄이 시작하는 마디의 첫 박부터 다음 줄(없으면 곡 끝)까지의 박 수"""
     e = ln.get("nxt")
@@ -451,7 +445,7 @@ def _shift(d, k, tick, tr):
     return k
 
 
-def _sig(d, ln):
+def _sig(ln):
     return json.dumps([ln["text"], ln["beat"], ln.get("span")], ensure_ascii=False)
 
 
@@ -511,7 +505,7 @@ def _auto(d, rows):
     """위치가 적힌 줄은 그대로 두고, 위치가 없는 묶음을 곡의 구간에 맞춰 놓는다. 묶음 안에서 위치가 없는 줄은 앞 줄에 이어진다.
     묶음(절, 후렴)은 구간이 시작하는 곳이나 4마디 단위에서 시작하고, 후렴(제목이 후렴이거나 같은 줄이 다른 곳에도 있는 묶음)은
     큰 구간에, 나머지는 보통 구간에 둔다. 전주에서는 시작하지 않는다. 한 줄은 음절 수에 맞춰 1·2·4마디."""
-    per, bars = d["per"], d["bars"]
+    bars = d["bars"]
     syl = [L.syllables(r["text"])[0] for r in rows]
     blocks = _blocks(rows)
     # 줄마다 차지할 마디 수: 넉넉하게 잡은 것과, 구간에 맞추려고 빠듯하게 잡은 것
@@ -634,7 +628,7 @@ def _auto(d, rows):
     return [f"{'위치가 없는 묶음을' if fixed else '가사에 위치가 없어'} 곡의 구간에 맞춰 놓았습니다: {head}"] + warn
 
 
-def _place(d, rows, S=None, first=1):
+def _place(d, rows, first=1):
     """줄마다 시작 마디를 정한다. 적힌 위치는 그대로 두고, 위치가 없는 묶음은 곡의 구간에 맞춰 놓는다."""
     per = d["per"]
     for i, r in enumerate(rows, first):
@@ -752,7 +746,7 @@ def _compose(d, S):
     """모든 줄을 만든다"""
     warns, seen, prev = [], {}, None
     for i, ln in enumerate(S["lines"], 1):
-        sig = _sig(d, ln)
+        sig = _sig(ln)
         src = seen.get(sig)
         off = (ln["bar"] - src["bar"]) * d["per"] * TPQ if src else 0
         if src and src["notes"] and _fits(d, src["notes"], off) and _ends_before(d, ln, src["notes"], off):  # 같은 가사(후렴)는 같은 멜로디
@@ -790,7 +784,7 @@ def tool_draft(backing, lyrics, range="C4-D5", variants=1, seed=0, bpm=None, bea
         raise A.UserError("안은 1~3개까지 만들 수 있습니다.")
     d, fa = analysis(backing, bpm, beats_per_bar, downbeat_shift, out_dir, name)
     base = dict(analysis=fa, stem=d["stem"], lo=lo, hi=hi, seed=int(seed), lines=[])
-    warns = _place(d, rows, base)
+    warns = _place(d, rows)
     out, over = [], 0
     for st in list(M.STYLES)[:int(variants)]:
         S = dict(base, lines=[dict(bar=r["bar"], beat=r["beat"], span=r["span"], text=r["text"], part=r.get("part"), brk=r.get("brk"), style=st) for r in rows])
@@ -871,7 +865,7 @@ def tool_revise(project, edits, preview=True, same=False):
                 r = L.parse(f"[{str(e['at']).strip('[]')}] x")
                 if not r or (r[0]["bar"] is None and r[0]["sec"] is None):
                     raise A.UserError(f"위치는 '11', '11.3', '1:20'처럼 적어 주세요: {e['at']}")
-                _place(d, r, S, k or 1)
+                _place(d, r, k)
                 ln.update(bar=r[0]["bar"], beat=r[0]["beat"])
                 ln.pop("at", None)
                 if r[0]["span"]:

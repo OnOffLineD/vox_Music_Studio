@@ -347,7 +347,7 @@ textarea {
   border-color: var(--accent-2);
 }
 
-/* Dropzone & Source Audio */
+/* 고른 반주 이름 */
 
 .source-bar {
   display: flex;
@@ -366,12 +366,6 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-#repaint-canvas {
-  display: block;
-  width: 100%;
-  height: 74px;
 }
 
 /* Advanced Collapsible */

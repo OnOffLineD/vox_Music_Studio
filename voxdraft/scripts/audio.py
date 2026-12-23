@@ -178,7 +178,6 @@ def harmony(C, B, t, edges):
     TON = np.array([[.35 if (p - k) % 12 in (0, 7, 9, 4) else 0 for p in range(12)] for k in range(12)])
     K = X @ (S + TON).T
     key = _viterbi(K - K.mean(1, keepdims=True), 0, 2.2)
-    chords = []
     cand = [((k + r) % 12, q) for k in range(12) for r, q in TRIADS]
     cand = sorted(set(cand))
     V = np.zeros((len(cand), 12))
@@ -327,7 +326,7 @@ def analyze(x, bpm=None, per=4, shift=0):
     if not bpm and len(beats) > 16:
         b1 = octave_fix(b0, beats, flux, ft)
         if b1 != b0:
-            b0 = auto = b1
+            b0 = b1
             alt = [a for a in (round(b1 / 2), round(b1 * 2)) if 45 <= a <= 220]
             beats = T[track(e, fps, b0)]
     if len(beats) < 4 * per:
@@ -335,6 +334,8 @@ def analyze(x, bpm=None, per=4, shift=0):
     # 처음·끝의 조용한 부분은 이웃 속도로 메운다
     beats = savgol_filter(beats, 9, 2)
     loud = np.flatnonzero(np.abs(mono) > .003)
+    if not len(loud):
+        raise UserError("소리가 너무 작아 분석하지 못했습니다. 음량을 키운 파일로 다시 해 주세요.")
     s0, s1 = loud[0] / LR, loud[-1] / LR
     C, B, t = chroma(mono)
     k, k2, conf = downbeat(beats, flux, ft, C, B, t, per)
@@ -360,7 +361,7 @@ def analyze(x, bpm=None, per=4, shift=0):
         seg = mono[a:c]
         E.append(20 * np.log10(np.sqrt((seg ** 2).mean()) + 1e-5) if len(seg) else -100)
     return dict(bpm=target, bpm_range=[round(float(np.percentile(loc, 3)), 1), round(float(np.percentile(loc, 97)), 1)],
-                auto_bpm=round(auto, 1), alt_bpm=alt, per=per, bars=bars, downbeat_conf=round(conf, 2), alt_shift=int((k2 - k) % per),
+                alt_bpm=alt, per=per, bars=bars, downbeat_conf=round(conf, 2), alt_shift=int((k2 - k) % per),
                 grid=grid, harmony=H, level=np.array(E), look=look(mono, C, t, grid, per, bars)), C, B, t
 
 

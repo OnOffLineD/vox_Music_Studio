@@ -16,7 +16,8 @@ AUDIO = {".flac", ".wav", ".mp3", ".ogg", ".m4a"}
 DAYS = 14  # 날마다 남기는 목록 사본의 수
 
 
-def _seconds(f: Path) -> Optional[float]:
+def seconds(f: Path) -> Optional[float]:
+    """소리 파일의 길이(초). 읽지 못하면 None"""
     try:
         import soundfile as sf
 
@@ -84,7 +85,7 @@ class TrackLibrary:
             if f.suffix.lower() not in AUDIO or rel in known:
                 continue
             at = f.stat().st_mtime
-            out.append(self._item(rel, f"되찾은 곡 ({time.strftime('%m-%d %H:%M', time.localtime(at))})", duration=_seconds(f), created_at=at))
+            out.append(self._item(rel, f"되찾은 곡 ({time.strftime('%m-%d %H:%M', time.localtime(at))})", duration=seconds(f), created_at=at))
         return out
 
     def _old_tracks(self) -> List[Dict[str, Any]]:
@@ -122,10 +123,8 @@ class TrackLibrary:
             "audio_url": f"/api/audio/{rel_path}",
             "caption": "",
             "lyrics": "",
-            "task_type": "text2music",
             "params": {},
             "metas": {},
-            "model_info": {},
             "duration": None,
             "seed": None,
             "flash_id": None,  # Flash에 저장된 원본(ace_music/songs/versions)의 ID
@@ -141,17 +140,15 @@ class TrackLibrary:
         title: str,
         caption: str,
         lyrics: str,
-        task_type: str,
         params: Dict[str, Any],
         metas: Dict[str, Any],
-        model_info: Dict[str, Any],
         duration_sec: Optional[float] = None,
         seed: Optional[int] = None,
         flash_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         rel_path = Path(file_path).resolve().relative_to(self.songs_dir.resolve()).as_posix()
-        item = self._item(rel_path, title, caption=caption, lyrics=lyrics, task_type=task_type, params=params, metas=metas,
-                          model_info=model_info, duration=duration_sec, seed=seed, flash_id=flash_id)
+        item = self._item(rel_path, title, caption=caption, lyrics=lyrics, params=params, metas=metas,
+                          duration=duration_sec, seed=seed, flash_id=flash_id)
         with self._lock:
             self._sync(rel_path)
             self._save([item, *(t for t in self._tracks if t.get("rel_path") != rel_path)])
@@ -175,7 +172,6 @@ class TrackLibrary:
                         str(item.get("title", "")),
                         str(item.get("caption", "")),
                         str(item.get("lyrics", "")),
-                        str(item.get("task_type", "")),
                     ]
                 ).lower()
                 if q not in haystack:
@@ -208,21 +204,24 @@ class TrackLibrary:
         return None
 
     def delete_track(self, track_id: str) -> bool:
-        target_file: Optional[Path] = None
+        """목록에서 빼고 파일을 지운다. 재생 중이라 지울 수 없거나 목록을 저장하지 못하면 KeepError를 내고 아무것도 바꾸지 않는다"""
         with self._lock:
             self._sync()
-            for idx, item in enumerate(self._tracks):
-                if item["id"] == track_id:
-                    target_file = Path(item.get("file_path", ""))
-                    self._save(self._tracks[:idx] + self._tracks[idx + 1:])
-                    break
-            else:
-                return False
-        if target_file and target_file.exists():
+            item = next((t for t in self._tracks if t["id"] == track_id), None)
+        if not item:
+            return False
+        f = Path(item["file_path"]) if item.get("file_path") else None
+        if f:
+            keep.free(f)
+        with self._lock:
+            self._sync()
+            self._save([t for t in self._tracks if t["id"] != track_id])
+        if f:
             try:
-                target_file.unlink()
-                for ext in (".json", ".abc"):
-                    target_file.with_suffix(ext).unlink(missing_ok=True)
-            except OSError:
-                pass
+                for x in (f, f.with_suffix(".json"), f.with_suffix(".abc")):
+                    x.unlink(missing_ok=True)
+                if not any(f.parent.iterdir()):            # 함께 만든 곡이 없으면 빈 폴더도 지운다
+                    f.parent.rmdir()
+            except OSError as e:
+                LOG.warning("목록에서 뺀 곡의 파일이 남았습니다: %s", e)
         return True

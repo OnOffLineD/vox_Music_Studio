@@ -262,6 +262,30 @@ class Studio(unittest.TestCase):
         self.assertTrue(FakeFlash.deleted)                 # 만들다 만 조각도 지운다
         self.assertNotIn("Traceback", self.log().split(f"작업 {j['id']} 멈춤")[1].split("작업 ")[0])
 
+    def test_bad_values_are_told_in_words(self):
+        """화면은 detail을 그대로 보여 주므로 목록이면 [object Object]로 보인다"""
+        for body, want in (({"bpm": 20}, "BPM: 30 이상으로"), ({"bpm": 92.5}, "BPM: 소수점 없이"), ({"duration": 700}, "길이: 600 이하로"), ({"batch_size": "x"}, "동시 생성 수: 값을 확인")):
+            r = self.call("/api/generate", dict(body, caption="x"))
+            self.assertEqual(r["code"], 422)
+            self.assertIn(want, r["detail"])
+
+    def test_search_looks_only_at_what_is_shown(self):
+        j = self.wait(self.call("/api/generate", {"title": "찾을 곡", "caption": "calm piano"}))
+        self.assertEqual(self.call("/api/tracks?search=text2")["tracks"], [])
+        self.assertIn(j["result"]["tracks"][0]["id"], [t["id"] for t in self.call("/api/tracks?search=PIANO")["tracks"]])
+
+    @unittest.skipUnless(sys.platform == "win32", "재생 중인 파일을 못 지우는 것은 Windows뿐이다")
+    def test_song_being_played_is_not_half_deleted(self):
+        t = self.wait(self.call("/api/generate", {"title": "듣는 곡", "caption": "x"}))["result"]["tracks"][0]
+        f = Path(t["file_path"])
+        with open(f, "rb"):
+            r = self.call(f"/api/tracks/{t['id']}", method="DELETE")
+            self.assertEqual(r["code"], 409)
+            self.assertIn("재생을 멈추고", r["detail"])
+            self.assertIn(t["id"], [x["id"] for x in self.tracks()])
+        self.assertTrue(self.call(f"/api/tracks/{t['id']}", method="DELETE")["deleted"])
+        self.assertFalse(f.parent.exists())                # 빈 폴더도 남기지 않는다
+
     def test_refuses_when_flash_is_off(self):
         FakeFlash.on = False
         self.server.flash._seen = (0.0, {})
@@ -316,6 +340,21 @@ class Studio(unittest.TestCase):
         self.assertIn("사본도 없습니다", p["warnings"][0])
         self.assertTrue(p["chosen"]["lines"])
         self.assertIn(name, [x["name"] for x in self.call("/api/vox/projects")["projects"]])
+
+    def test_failed_analysis_keeps_work_that_was_there(self):
+        up = self.box / "uploads" / "again.wav"
+        ask = {"ref": up.name, "title": "있던 작업"}
+        up.write_bytes(b"broken")
+        self.assertEqual(self.wait(self.call("/api/vox/analyze", ask))["status"], "failed")
+        d = self.box / "vox_projects" / "있던_작업"
+        self.assertFalse(d.exists())                       # 처음부터 실패한 작업은 목록에 남지 않는다
+        up.write_bytes(Path(self.truth["file"]).read_bytes())
+        self.assertEqual(self.wait(self.call("/api/vox/analyze", ask))["result"]["name"], d.name)
+        self.call("/api/vox/save", {"name": d.name, "lyrics": "적어 둔 가사"})
+        (d / f"{d.name}.analysis.json").unlink()
+        up.write_bytes(b"broken")
+        self.assertEqual(self.wait(self.call("/api/vox/analyze", ask))["status"], "failed")
+        self.assertEqual(self.call(f"/api/vox/projects/{urllib.parse.quote(d.name)}")["lyrics"], "적어 둔 가사")
 
     def test_score_of_a_flash_song_guides_the_lyrics(self):
         """라이브러리 곡의 악보에 적힌 구간이 화면과 가사 배치까지 이어진다. 악보를 함께 두기 전에 만든 작업과 지운 곡도 된다"""

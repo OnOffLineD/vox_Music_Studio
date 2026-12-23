@@ -5,7 +5,7 @@
 - `outputs`(ACE-Step으로 만든 곡)는 건드리지 않는다. 화면에서도 읽기만 한다. 새 곡은 `songs`에 저장한다.
 - 멜로디, 박자, 가사 계산은 `voxdraft/`가 맡는다. 사용법은 `voxdraft/SKILL.md`. 화면 코드에서 다시 계산하지 않는다.
 - 실행 파이썬은 `find_python.bat`이 고른다. 지금은 `.venv\Scripts\python.exe`(3.11)이고 `setup_pc.bat`이 만들었다. 필요한 패키지는 이미 있으므로 새로 설치하지 않는다.
-- Windows에서는 재생 중인 파일을 옮기거나 지울 수 없다. `vox.py`의 `patient`와 `vox.js`의 `voxStop`이 그 처리다.
+- Windows에서는 재생 중인 파일을 옮기거나 지울 수 없다. `vox.py`의 `patient`, `keep.py`의 `free`(지우기 전에 확인), 화면의 `audioRelease`(`voxStop`과 곡 삭제가 부름)가 그 처리다.
 - VOX Factory의 `.vfp`는 비공개 형식이라 열거나 고치지 않는다. 사이트를 자동으로 누르는 기능도 만들지 않는다.
 - 고친 뒤에는 `run_tests.bat`(`STUDIO_NO_PAUSE=1`)을 돌린다. 임시 사본과 가짜 Flash만 쓰므로 언제 돌려도 된다. 시험도 `unittest`로만 쓴다(`pytest`, `httpx`는 없다).
 - `tests/test_voxdraft.py`의 `FLOOR`는 합성 40곡으로 잰 지금 수준이다. 나아지면 올려 적고, 떨어지면 까닭을 찾는다. 합성곡은 실제 곡보다 단순하다.

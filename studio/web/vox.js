@@ -37,14 +37,7 @@ async function voxRun(path, body, done) {
 function voxStop() {
   if (!audioEl.src) return;
   audioEl.pause();
-  if (audioEl.src.includes("/api/vox/")) {
-    audioEl.removeAttribute("src");
-    audioEl.load();
-    state.mainPeaks = null;
-    drawMainWaveform();
-    $("btn-play").textContent = "▶";
-    $("time-current").textContent = $("time-total").textContent = "0:00";
-  }
+  if (audioEl.src.includes("/api/vox/")) audioRelease();
   voxMark("");
 }
 

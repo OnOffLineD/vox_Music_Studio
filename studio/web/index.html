@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Music Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
   <link rel="stylesheet" href="/static/vox.css?v=5" />
 </head>
 <body>
@@ -39,7 +39,7 @@
     <!-- Main 2-Column Studio Workspace -->
     <main class="workspace">
       <!-- Left Composer Console -->
-      <section class="panel composer-panel">
+      <section class="panel">
         <!-- Mode Tabs -->
         <nav class="mode-tabs" role="tablist">
           <button class="mode-tab active" data-mode="simple" role="tab">✨ 간편 연주곡</button>
@@ -49,7 +49,7 @@
 
         <div class="composer-body">
           <!-- SIMPLE MODE PANEL -->
-          <div id="section-simple" class="mode-section">
+          <div id="section-simple">
             <div class="field-group">
               <label for="simple-title">트랙 제목 (선택)</label>
               <input type="text" id="simple-title" placeholder="비워두면 설명 기반으로 자동 지정" />
@@ -94,7 +94,7 @@
           </div>
 
           <!-- VOX FACTORY 보컬 초안 -->
-          <div id="section-vox" class="mode-section vox-step hidden" style="gap:16px">
+          <div id="section-vox" class="vox-step hidden" style="gap:16px">
             <div class="vox-step">
               <h4>1. 반주</h4>
               <div class="vox-row">
@@ -132,11 +132,11 @@
                 </div>
                 <textarea id="vox-lyrics" rows="10" spellcheck="false" placeholder="한 줄에 한 소절씩, 묶음 사이는 빈 줄로&#10;위치를 비워 두면 곡에 맞춰 자동으로 놓습니다&#10;&#10;# 절&#10;[9] 아홉째 마디에서 시작하는 줄&#10;위치가 없는 줄은 앞 줄에 이어집니다&#10;&#10;# 후렴&#10;이 묶음처럼 위치가 없으면 알맞은 곳에 놓입니다"></textarea>
                 <div class="lyric-tags">
-                  <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="절">절</button>
-                  <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="후렴 앞">후렴 앞</button>
-                  <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="후렴">후렴</button>
-                  <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="브리지">브리지</button>
-                  <button type="button" class="tag-btn-vox btn btn-xs btn-secondary" data-vox-head="끝">끝</button>
+                  <button type="button" class="btn btn-xs btn-secondary" data-vox-head="절">절</button>
+                  <button type="button" class="btn btn-xs btn-secondary" data-vox-head="후렴 앞">후렴 앞</button>
+                  <button type="button" class="btn btn-xs btn-secondary" data-vox-head="후렴">후렴</button>
+                  <button type="button" class="btn btn-xs btn-secondary" data-vox-head="브리지">브리지</button>
+                  <button type="button" class="btn btn-xs btn-secondary" data-vox-head="끝">끝</button>
                 </div>
                 <p class="hint">[9]는 9마디, [9.3]은 9마디 셋째 박입니다. 맞춤법대로 쓰면 소리 나는 대로 바꿔 넣습니다. 길게 끌 글자 뒤에는 ~를 붙이세요.</p>
               </div>
@@ -369,7 +369,7 @@
                 <div class="meta-badges" id="stage-badges"></div>
               </div>
             </div>
-            <div class="stage-quick-actions" id="stage-actions">
+            <div class="stage-quick-actions">
               <button class="btn btn-xs btn-secondary" id="btn-stage-reuse" disabled>↻ 설정 불러오기</button>
               <button class="btn btn-xs btn-secondary" id="btn-stage-retake" title="재생 위치까지는 그대로 두고 그 뒤를 새로 만듭니다. 원래 곡도 남습니다" disabled>✂ 여기부터 새로</button>
               <button class="btn btn-xs btn-accent" id="btn-stage-vox" style="width:auto" disabled>🎤 이 곡에 보컬</button>
@@ -479,8 +479,8 @@
   <div class="toast-container" id="toast-container"></div>
 
   <audio id="audio-el" crossorigin="anonymous"></audio>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
   <script src="/static/flash.js?v=3"></script>
-  <script src="/static/vox.js?v=4"></script>
+  <script src="/static/vox.js?v=5"></script>
 </body>
 </html>

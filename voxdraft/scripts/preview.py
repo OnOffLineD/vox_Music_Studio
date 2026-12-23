@@ -1,5 +1,5 @@
 """미리듣기: 멜로디를 부드러운 악기 소리로 만들어 반주에 얹는다."""
-import os, shutil, subprocess
+import shutil, subprocess
 import numpy as np
 from scipy.io import wavfile
 

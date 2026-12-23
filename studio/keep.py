@@ -73,6 +73,19 @@ def _write(path: Path, data: Any) -> None:
         raise KeepError(f"저장하지 못했습니다({e.strerror or e}). 디스크에 빈 공간이 있는지 확인해 주세요: {path}") from e
 
 
+def free(path: Path) -> None:
+    """지울 수 있는 파일인지 제자리로 옮겨 본다. Windows에서는 재생 중이면 안 되므로 잠깐 기다렸다 다시 한다"""
+    for _ in range(15):
+        try:
+            os.replace(path, path)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            time.sleep(0.2)
+    raise KeepError("재생 중인 파일이라 지우지 못했습니다. 재생을 멈추고 다시 눌러 주세요.")
+
+
 def copy(path: Path, data: Any) -> None:
     """사본을 못 적어도 원본 저장은 끝난 것이므로 기록만 남긴다"""
     try:
