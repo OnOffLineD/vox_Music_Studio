@@ -18,32 +18,32 @@ from common import ROOT, temp
 sys.path.insert(0, str(ROOT / "studio"))
 import update as U
 
-blob = lambda b: hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest()  # noqa: E731
-NEW = {"studio/server.py": b"new\n", "studio/web/a.js": b"js\n", "find.bat": b"@echo off\nrem x\n", "requirements.txt": b"fastapi==1.0\n", "same.txt": b"a\nb\n"}
+NEW = {"studio/server.py": b"new\n", "studio/web/a.js": b"js\n", "find.bat": b"@echo off\nrem x\n", "requirements.txt": b"fastapi==1.0\n", "same.txt": b"a\nb\n", "app/main.rs": b"rs\n"}
+SHA = "c" * 40
 
 
 class GitHub(BaseHTTPRequestHandler):
-    files, broken, exe, source, down = NEW, False, b"MZ new", "tree1", False
+    files, broken, exe, source, down = NEW, "", b"MZ new", U._tree({"main.rs": b"rs\n"}), False
 
     def do_GET(self):
         c, path = type(self), unquote(self.path)
         if c.down:
             return self.reply(b"{}", 403)
-        if path == "/commits/main":
-            return self.reply(json.dumps({"sha": "c1", "commit": {"message": "새 기능\n\n설명"}}).encode())
-        if path.startswith("/git/trees/c1"):
-            rows = [{"path": "app", "type": "tree", "sha": "tree1"}] + [{"path": p, "type": "blob", "sha": blob(b)} for p, b in c.files.items()]
-            return self.reply(json.dumps({"tree": rows, "truncated": False}).encode())
-        if path == "/zip/c1":
+        if path.startswith("/repo.git/info/refs"):
+            return self.reply(f"001e# service=git-upload-pack\n0000003f{'a' * 40} refs/heads/app-exe\n003d{SHA} refs/heads/main\n0000".encode())
+        if path == "/atom":
+            return self.reply("<feed><title>Recent</title><entry><title>\n  새 기능 &amp; 고침\n</title></entry><entry><title>옛것</title></entry></feed>".encode())
+        if path == f"/zip/{SHA}":
             f = io.BytesIO()
             with zipfile.ZipFile(f, "w") as z:
+                z.writestr("repo-c1/", b"")
                 for p, b in c.files.items():
-                    z.writestr(f"repo-c1/{p}", b + b"!" if c.broken else b)
-            return self.reply(f.getvalue())
+                    z.writestr(f"repo-c1/{p}", b)
+            return self.reply(f.getvalue().replace(b"new\n", b"bad\n", 1) if c.broken == "zip" else f.getvalue())
         if path == "/exe/app.json" and c.exe:
             return self.reply(json.dumps({"source": c.source, "sha256": hashlib.sha256(c.exe).hexdigest(), "size": 1}).encode())
         if path == f"/exe/{U.EXE}" and c.exe:
-            return self.reply(c.exe + b"!" if c.broken else c.exe)
+            return self.reply(c.exe + b"!" if c.broken == "exe" else c.exe)
         self.reply(b"", 404)
 
     def reply(self, body, code=200):
@@ -68,11 +68,11 @@ class Box(unittest.TestCase):
         cls.web.server_close()
 
     def setUp(self):
-        GitHub.files, GitHub.broken, GitHub.exe, GitHub.source, GitHub.down = dict(NEW), False, b"MZ new", "tree1", False
+        GitHub.files, GitHub.broken, GitHub.exe, GitHub.source, GitHub.down = dict(NEW), "", b"MZ new", U._tree({"main.rs": b"rs\n"}), False
         self.d = temp("update") / "스튜디오 (사본)"
         self.d.mkdir()
         at = f"http://127.0.0.1:{self.web.server_port}"
-        for k, v in (("ROOT", self.d), ("API", at), ("ZIP", at + "/zip"), ("APP", at + "/exe")):
+        for k, v in (("ROOT", self.d), ("GIT", at + "/repo.git"), ("ATOM", at + "/atom"), ("ZIP", at + "/zip"), ("APP", at + "/exe")):
             p = mock.patch.object(U, k, v)
             p.start()
             self.addCleanup(p.stop)
@@ -104,7 +104,7 @@ class Copied(Box):
 
     def test_takes_what_changed(self):
         s = U.look()
-        self.assertEqual((s["new"], s["count"], s["titles"], s["exe"]), (True, 4, ["새 기능"], True))
+        self.assertEqual((s["new"], s["count"], s["titles"], s["exe"]), (True, 5, ["새 기능 & 고침"], True))
         s = U.apply()
         self.assertTrue(s["restart"] and s["kept"])
         now = self.all()
@@ -118,18 +118,18 @@ class Copied(Box):
 
     def test_nothing_to_keep_leaves_no_folder(self):
         (self.d / U.EXE).unlink()
-        GitHub.files = {"same.txt": b"a\nb\n", "requirements.txt": b""}
+        GitHub.files = {"same.txt": b"a\nb\n", "requirements.txt": b"", "app/main.rs": b"rs\n"}
         self.assertFalse(U.apply()["kept"])
         self.assertEqual((self.d / U.EXE).read_bytes(), b"MZ new")
         self.assertFalse((self.d / U.KEEP).exists())
 
     def test_damaged_download_changes_nothing(self):
         before = self.all()
-        GitHub.broken = True
+        GitHub.broken = "exe"
         with self.assertRaisesRegex(U.UpdateError, "앱 창이 원본과"):
             U.apply()
-        GitHub.exe = None
-        with self.assertRaisesRegex(U.UpdateError, "받은 파일이 원본과"):
+        GitHub.broken = "zip"
+        with self.assertRaisesRegex(U.UpdateError, "깨졌습니다"):
             U.apply()
         self.assertEqual(self.all(), before)
 
@@ -158,7 +158,7 @@ class Copied(Box):
         GitHub.down = True
         s = U.look()
         self.assertFalse(s["new"])
-        self.assertIn("한 시간 뒤", s["why"])
+        self.assertIn("조금 뒤", s["why"])
         os.environ["STUDIO_NO_UPDATE"] = "1"
         with mock.patch.object(U, "check", side_effect=AssertionError):
             self.assertEqual(U.look(), {"new": False})
@@ -221,6 +221,14 @@ class Cloned(Box):
         self.commit(self.d, "내 것", a=b"mine")
         with self.assertRaisesRegex(U.UpdateError, "직접 합쳐"):
             U.apply()
+
+    def test_names_a_folder_like_git(self):
+        files = {"b.rs": b"1", "b/x.txt": b"2", "b/c/y": b"3", "a.b": b"", "b-c": b"4"}
+        for p, b in files.items():
+            (self.up / "app" / p).parent.mkdir(parents=True, exist_ok=True)
+            (self.up / "app" / p).write_bytes(b)
+        self.commit(self.up, "여러 파일")
+        self.assertEqual(U._tree({"m": b"1", **files}), self.git("rev-parse", "HEAD:app", at=self.up))
 
     def test_app_changed_here_is_kept(self):
         GitHub.exe, GitHub.source = b"MZ new", self.git("rev-parse", "HEAD:app")

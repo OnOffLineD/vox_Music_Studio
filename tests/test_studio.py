@@ -871,7 +871,7 @@ class Studio(unittest.TestCase):
     def test_local_only_blocks_foreign_origin(self):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/flash/stop",
-            b"{}",
+            b"",   # 본문이 있으면 서버가 읽기 전에 거절하고 끊어 답이 가끔(4000번에 6번) 사라진다
             {"Content-Type": "application/json", "Origin": "https://evil.example"},
             method="POST",
         )

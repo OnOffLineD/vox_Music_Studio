@@ -29,7 +29,7 @@
 
 - 저장소는 공개다. 메일 주소, 비밀키, PC의 사용자 이름, 곡과 가사를 커밋하지 않는다. 이 저장소의 커밋 메일은 GitHub의 가림 주소(`git config user.email`, 이 폴더에만 설정)다. 다른 PC에서 새로 받았으면 커밋하기 전에 같은 설정을 한다.
 - `main`에 푸시하면 다른 PC가 받는다. 그러니 `run_tests.bat`이 통과한 것만 `main`에 올린다. 커밋 제목이 화면의 바뀐 것 목록에 그대로 나온다.
-- 찾고 받는 일은 `studio/update.py`가 한다(`update_studio.bat`과 화면의 `web/update.js`가 부름). `.git`이 있으면 `fetch`와 `merge --ff-only`, 없으면 파일마다 Git의 SHA-1을 견주어 달라진 것만 바꾼다. 패키지가 깨져도 돌아야 하므로 기본 파이썬만 쓴다. 토큰은 쓰지 않는다.
+- 찾고 받는 일은 `studio/update.py`가 한다(`update_studio.bat`과 화면의 `web/update.js`가 부름). `.git`이 있으면 `fetch`와 `merge --ff-only`, 없으면 `main`의 ZIP(0.36MB)을 받아 달라진 파일만 바꾼다. `api.github.com`은 쓰지 않는다(로그인 없이 한 시간에 60번이고 같은 인터넷의 다른 프로그램과 나눠 쓴다. 시험하다 실제로 걸렸고, 답도 1분쯤 늦다). 패키지가 깨져도 돌아야 하므로 기본 파이썬만 쓴다. 토큰은 쓰지 않는다.
 - 앱은 `app-exe` 브랜치에 `AI Music Studio.exe`와 `app.json`만 커밋 하나로 둔다(`publish_app.bat` → `app/publish.py`가 덮어씀). `app.json`의 `source`(그 앱을 만든 `app/`의 트리)가 받을 코드의 `app/`과 같을 때만 받는다. 그래서 `app/`을 고쳐 커밋하면 `publish_app.bat`을 돌릴 때까지 새 앱은 나가지 않는다.
 - `build_app.bat`의 `--remap-path-prefix`는 실행 파일에 이 PC의 사용자 이름이 든 경로가 들어가지 않게 한다. 빼지 않는다. `publish.py`도 올리기 전에 확인한다.
 - `requirements.txt`가 바뀌면 켜진 채로는 바꿀 수 없어 `update_studio.bat`이 닫힌 뒤에 `setup_pc.bat`을 부른다(`packages`).
