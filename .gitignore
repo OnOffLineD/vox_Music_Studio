@@ -4,13 +4,20 @@ python/
 tools/
 cache/
 ace_music/
+stem_tool/
 engine/
 
 # 사용자의 작업물과 생성물: 음원이 커서 저장소에 넣지 않는다
 outputs/
 songs/
 uploads/
+stems/
 vox_projects/
+
+# 앱: build_app.bat이 만든다
+/app/target/
+/app/gen/
+/AI Music Studio.exe
 
 # 정리하기 전 사본
 /보관_*/
@@ -24,3 +31,5 @@ __pycache__/
 # 개인 설정
 .claude/settings.local.json
 .env
+/개선계획.md
+/단어장.txt

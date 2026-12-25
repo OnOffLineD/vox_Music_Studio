@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI Music Studio</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; height: 100vh; display: grid; place-items: center; background: #c8451f; color: #fff; font: 15px/1.6 "Noto Sans KR", "Malgun Gothic", sans-serif; }
+    main { width: min(560px, 86vw); text-align: center; }
+    .disc { width: 190px; height: 190px; margin: 0 auto 26px; border-radius: 50%; background: repeating-radial-gradient(circle, #171412 0 3px, #292421 3px 4px); box-shadow: 8px 12px 0 rgba(0, 0, 0, .22); display: grid; place-items: center; }
+    .disc::before { content: ""; width: 66px; height: 66px; border-radius: 50%; background: radial-gradient(circle, #c8451f 0 4px, transparent 5px), linear-gradient(#c8451f 50%, #f4f2ef 50%); animation: turn 1.8s linear infinite; }
+    .disc.off::before { animation: none; }
+    @keyframes turn { to { transform: rotate(1turn); } }
+    h1 { margin: 0 0 4px; font-size: 26px; font-weight: 900; letter-spacing: -.03em; }
+    p { margin: 0; white-space: pre-line; }
+    pre { max-height: 200px; overflow: auto; margin: 16px 0 0; padding: 12px 14px; border-radius: 6px; background: #171412; color: #f4f2ef; font: 12px/1.5 Consolas, "Malgun Gothic", monospace; text-align: left; white-space: pre-wrap; word-break: break-all; }
+    button { margin: 18px 4px 0; padding: 9px 20px; border: 0; border-radius: 22px; background: rgba(0, 0, 0, .28); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+    button:first-child { background: #fff; color: #171412; }
+    button:focus-visible { outline: 3px solid #171412; outline-offset: 2px; }
+    [hidden] { display: none; }
+    @media (prefers-reduced-motion: reduce) { .disc::before { animation: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="disc" id="disc" aria-hidden="true"></div>
+    <h1>AI Music Studio</h1>
+    <p id="text" role="status">스튜디오를 켜는 중...</p>
+    <pre id="why" hidden></pre>
+    <div id="acts" hidden>
+      <button type="button" id="retry">다시 켜기</button>
+      <button type="button" id="setup" hidden>파이썬 준비하기</button>
+      <button type="button" id="logs">기록 폴더 열기</button>
+    </div>
+  </main>
+  <script>
+    /* 스튜디오가 켜질 때까지 보이는 화면. 켜지면 앱(src/main.rs)이 알려 준 스튜디오 주소로 옮겨 간다 */
+    const { invoke } = window.__TAURI__.core;
+    const $ = (id) => document.getElementById(id);
+    async function look() {
+      const s = await invoke("status");
+      if (s.go) return location.replace(s.go); // 뒤로 가기를 눌러도 이 화면으로 오지 않게 바꿔 넣는다
+      if (!s.text) return;
+      $("text").textContent = s.text;
+      $("disc").classList.toggle("off", s.failed);
+      $("acts").hidden = !s.failed;
+      $("setup").hidden = !s.setup;
+      $("why").hidden = !s.why;
+      if ($("why").textContent !== s.why) $("why").textContent = s.why;
+    }
+    ["retry", "setup", "logs"].forEach((k) => $(k).addEventListener("click", () => invoke(k).then(look)));
+    look();
+    setInterval(look, 200);
+  </script>
+</body>
+</html>
