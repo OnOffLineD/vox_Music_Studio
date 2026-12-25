@@ -1,108 +1,141 @@
-/* VOX 보컬 탭 */
-body.vox-mode .right-column > .library-panel { display: none; }
-body.vox-mode.vox-show-library .right-column > .library-panel { display: flex; }
-body.vox-mode.vox-show-library #vox-panel { display: none; }
-body:not(.vox-mode) #vox-panel, body:not(.vox-mode) #vox-switch { display: none; }
-body.vox-mode #active-params-bar { display: none; }
-.mode-tab { white-space: nowrap; }
-body.vox-mode #stage-lyrics-drawer { display: none; }
-body.vox-mode .waveform-container { height: 64px; }
+/* 보컬 얹기: 왼쪽 위에 작은 판, 그 아래에 순서(반주, 가사, 목소리 높이), 오른쪽에 넓은 작업대 */
 
-.pill-button { font: inherit; font-size: 12px; color: inherit; cursor: pointer; }
-.pill-button:hover { border-color: var(--border-strong); }
-.flash-box a { color: var(--accent-2); }
-.vox-backings { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-.vox-backing { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); }
-.vox-backing.on { border-color: var(--accent); }
-.vox-backing span { flex: 1; }
-.vox-backing small { color: var(--text-muted); margin-left: 6px; }
-#vox-back-cap { min-height: 56px; margin-top: 8px; }
+body[data-mode="vox"] { grid-template: minmax(140px, 22vh) minmax(0, 1fr) / minmax(360px, .6fr) minmax(0, 1.5fr); }
+[data-mode="vox"] main { grid-area: 1 / 2 / 3 / 3; }
+[data-mode="vox"] .toast-container { left: auto; right: 28px; top: auto; bottom: 72px; justify-items: end; }
+[data-mode="vox"] .table .time { font-size: 34px; }
+[data-mode="vox"] h1 { font-size: clamp(22px, 2.2vw, 32px); -webkit-line-clamp: 1; }
 
-.vox-switch { display: flex; gap: 6px; }
-.vox-switch button { flex: 1; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-muted); font: 600 12.5px inherit; font-family: inherit; cursor: pointer; }
-.vox-switch button.active { color: var(--text); border-color: rgba(124, 92, 255, 0.55); background: rgba(124, 92, 255, 0.16); }
+.steps { grid-area: 2 / 1; overflow: auto; padding: 18px 24px 28px; border-right: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #c3bcb4 transparent; }
+.step { display: grid; gap: 10px; align-content: start; }
+.step + .step, #vox-after .step { margin-top: 24px; }
+.step h2, .steps summary { font-size: 17px; font-weight: 800; letter-spacing: -.02em; }
+.steps summary { cursor: pointer; font-size: 15px; font-weight: 700; }
+.steps details[open] summary { margin-bottom: 12px; }
+.steps .fine { grid-template-columns: 1fr 1fr; }
+.steps .go { margin: 20px -24px -28px; padding: 12px 24px 18px; }
+.steps .go .btn { flex: 1; }
+.steps .row { gap: 5px; }
+.vox-recent-row { display: flex; align-items: center; gap: 4px; }
+.vox-recent-row select { flex: 1; min-width: 0; }
+.vox-recent-row .round.small { margin-top: 0; }
+.steps .btn-xs { padding: 0 10px; }
+.steps .chip { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.step:has(#vox-source:not(.hidden)) > .hint, .step:has(#vox-source:not(.hidden)) .source-name { display: none; } /* 고르고 나면 위의 목록에 이름이 보인다 */
+.vox-facts span { color: var(--soft); }
+.vox-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; max-height: 176px; overflow: auto; scrollbar-width: thin; }
+.vox-section { text-align: left; padding: 7px 10px; border-radius: 4px; background: var(--tint); font-size: 13px; transition: background .2s, color .2s; }
+.vox-section:hover { background: var(--line); }
+.vox-section small { display: block; color: var(--soft); font-size: 12px; }
+.vox-section.now, .vox-section.now small { background: var(--t); color: #fff; }
+#vox-lyrics { min-height: 230px; line-height: 1.7; resize: vertical; }
+#vox-now { color: var(--t); font-weight: 700; font-size: 14px; }
 
-.vox-step { display: flex; flex-direction: column; gap: 8px; }
-.vox-step > h4 { margin: 0; font-size: 13.5px; color: var(--text); }
-.vox-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.vox-facts { font-size: 12.5px; color: var(--text); }
-.vox-facts span { color: var(--text-muted); }
-.vox-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; max-height: 156px; overflow-y: auto; }
-.vox-section { text-align: left; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; word-break: keep-all; }
-.vox-section:hover, .vox-section.now { border-color: rgba(34, 211, 238, 0.6); }
-.vox-section small { display: block; color: var(--text-muted); font-size: 11px; }
-#vox-lyrics { min-height: 190px; line-height: 1.6; }
-#vox-now { font-size: 12px; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+.vox-tap { display: grid; gap: 8px; padding: 16px; border-radius: 6px; background: var(--t); color: #fff; }
+.vox-tap .hint { color: #fff; }
+.vox-tap-line { font-size: 20px; font-weight: 800; letter-spacing: -.02em; min-height: 30px; }
+.vox-tap-next { font-size: 13px; min-height: 20px; }
+#vox-tap-hit { min-height: 60px; background: #fff; color: var(--t); }
+.vox-tap .btn-xs { background: rgb(0 0 0 / .22); color: #fff; }
+.vox-tap :focus-visible { outline-color: #fff; }
 
-.vox-tap { border: 1px solid rgba(34, 211, 238, 0.5); border-radius: var(--radius-sm); padding: 12px; background: rgba(34, 211, 238, 0.07); display: flex; flex-direction: column; gap: 8px; }
-.vox-tap-line { font-size: 17px; font-weight: 700; min-height: 26px; word-break: keep-all; }
-.vox-tap-next { font-size: 12px; color: var(--text-muted); min-height: 18px; }
-#vox-tap-hit { padding: 16px; font-size: 14px; }
-#vox-tap-hit:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+/* ---------- 작업대 ---------- */
+.desk { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0; overflow: hidden; container: desk / inline-size; }
+.vox-head { display: grid; gap: 8px; padding: 14px 32px 12px; }
+.vox-head > :empty { display: none; }
+.vox-title { display: flex; align-items: baseline; gap: 12px; }
+.vox-title h2 { font-weight: 800; font-size: 20px; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vox-title span { color: var(--soft); font-size: 13px; white-space: nowrap; }
+.vox-warn { margin: 0; padding-left: 18px; color: var(--bad); font-size: 13px; max-height: 88px; overflow: auto; }
+.vox-body { overflow: auto; padding: 0 32px 24px; scrollbar-width: thin; scrollbar-color: #c3bcb4 transparent; }
+.vox-foot { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; padding: 8px 32px; border-top: 1px solid var(--line); }
+.vox-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
-#vox-panel { flex: 1; min-height: 0; }
-.vox-head { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
-.vox-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.vox-title h3 { margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vox-title span { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.vox-warn { margin: 0; padding: 0 0 0 16px; font-size: 12px; color: #fcd34d; max-height: 84px; overflow-y: auto; }
-.vox-warn:empty { display: none; }
-.vox-body { flex: 1; overflow-y: auto; padding: 0 14px 14px; min-height: 0; }
-.vox-foot { position: relative; padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.vox-foot p { margin: 0; font-size: 12px; color: var(--text-muted); }
+.vox-grid { display: grid; align-items: center; column-gap: 14px; }
+.vox-grid.pick { grid-template-columns: 74px minmax(110px, 1.1fr) repeat(3, minmax(120px, 1fr)); }
+.vox-grid.edit { grid-template-columns: 74px minmax(140px, 1fr) minmax(180px, 1.35fr) auto; }
+.vox-grid.head { position: sticky; top: 0; z-index: 2; background: #fff; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.vox-line { padding: 6px 0; border-bottom: 1px solid var(--line); transition: background .3s; }
+.vox-line.playing { background: linear-gradient(90deg, var(--t) 0 4px, var(--tint) 4px); margin-inline: -14px; padding-inline: 14px; }
+.vox-part { margin: 18px 0 4px; font-weight: 800; color: var(--t); }
+.vox-pos { text-align: left; font-size: 13px; }
+.vox-pos:hover { color: var(--t); }
+.vox-pos small { display: block; color: var(--soft); font-size: 12px; }
+.vox-variant { display: grid; gap: 3px; justify-items: start; }
+.vox-variant small { color: var(--soft); font-size: 13px; }
+.vox-cell { display: flex; align-items: center; gap: 6px; padding: 3px; border: 2px solid transparent; border-radius: 6px; }
+.pick .vox-cell { background: var(--tint); }
+.vox-cell.on { border-color: var(--t); background: #fff; }
+.roll { flex: 1; display: block; }
+.roll svg { display: block; width: 100%; height: 34px; }
+.edit .roll svg { height: 46px; }
+.roll .note { fill: #8b837b; }
+.on .roll .note, .edit .roll .note { fill: var(--t); }
+.roll .bar { stroke: #cfc9c2; }
+.roll text { fill: var(--ink); }
+.vox-play { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: #fff; color: var(--t); transition: background .2s, color .2s; }
+.edit .vox-play { background: var(--tint); }
+.vox-play:hover, .vox-play.now { background: var(--t); color: #fff; }
+.vox-play .ico + .ico, .vox-play.now .ico { display: none; }
+.vox-play.now .ico + .ico { display: block; }
+.vox-tools { display: flex; }
+.vox-tools .btn { padding: 0 8px; }
+.vox-editor { display: grid; grid-template-columns: minmax(0, 1fr) 96px 96px auto auto; gap: 14px; align-items: end; padding: 10px 0 16px 88px; border-bottom: 1px solid var(--line); animation: drop .3s var(--go); }
+.vox-editor label { color: var(--soft); font-size: 13px; }
 
-.vox-grid { display: grid; align-items: center; column-gap: 10px; }
-.vox-grid.pick { grid-template-columns: 74px minmax(120px, 1.1fr) repeat(3, minmax(120px, 1fr)); }
-.vox-grid.edit { grid-template-columns: 74px minmax(150px, 1fr) minmax(170px, 1.2fr) 262px; }
-.vox-grid.head { position: sticky; top: 0; z-index: 2; background: #111520; padding: 8px 0; border-bottom: 1px solid var(--border); }
-.vox-line { padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-.vox-line.playing { background: rgba(34, 211, 238, 0.07); }
-.vox-part { margin: 12px 0 2px; font-size: 11.5px; font-weight: 700; color: var(--accent-2); }
-.vox-pos { font-size: 12px; color: var(--text); background: none; border: 0; text-align: left; padding: 2px 0; font-family: inherit; cursor: pointer; font-variant-numeric: tabular-nums; }
-.vox-pos small { display: block; color: var(--text-muted); font-size: 11px; }
-.vox-text { font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+.vox-empty { max-width: 560px; padding: 34px 0; }
+.vox-empty > strong { display: block; font-size: 22px; font-weight: 900; letter-spacing: -.03em; }
+.vox-empty ol { padding-left: 22px; margin: 16px 0 0; display: grid; gap: 12px; color: var(--soft); }
+.vox-empty ol strong { color: var(--ink); }
 
-.vox-variant { display: flex; flex-direction: column; gap: 4px; }
-.vox-variant strong { font-size: 13px; }
-.vox-variant small { color: var(--text-muted); font-size: 11px; }
-.vox-cell { display: flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); padding: 3px; min-width: 0; }
-.vox-cell.on { border-color: var(--accent); background: rgba(124, 92, 255, 0.2); }
-.vox-cell .roll { flex: 1; min-width: 0; background: none; border: 0; padding: 0; cursor: pointer; display: block; }
-.vox-cell .mark { width: 14px; font-size: 11px; color: #cbbcff; text-align: center; }
-.roll svg { display: block; width: 100%; height: 30px; }
-.vox-play { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); cursor: pointer; font-size: 10px; padding: 0; }
-.vox-play:hover { border-color: var(--accent-2); }
-.vox-tools { display: flex; gap: 2px; }
-.vox-tools .btn { white-space: nowrap; }
-.vox-editor { padding: 8px 0 12px 84px; display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px auto auto; gap: 8px; align-items: end; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-.vox-editor label { font-size: 11px; color: var(--text-muted); display: flex; flex-direction: column; gap: 3px; }
+/* 위: 듣기와 VOX Factory로 가져갈 파일. 아래: 이 초안에 까는 반주 */
+#vox-downloads { justify-content: space-between; } /* 줄이 바뀌면 둘 다 왼쪽에 붙는다 */
+.vox-take { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vox-take > .hint { margin-right: 4px; }
+.vox-take .pop-card { right: 0; width: min(520px, 100%); max-height: min(520px, var(--room, 66vh)); }
+.vox-take .pop-card ol { padding-left: 20px; margin: 0; display: grid; gap: 8px; }
+.vox-more { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
+.vox-more code { display: block; margin-top: 8px; padding: 10px; border-radius: 4px; background: var(--tint); white-space: pre-wrap; word-break: break-all; }
+.vox-foot .pop { margin-left: auto; min-width: 0; }
+.vox-foot .pop > .act { margin-right: -10px; }
+.vox-foot .pop > .act strong { color: var(--ink); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.vox-change { flex: none; color: var(--t); font-weight: 700; }
+.vox-foot .pop-card { right: 24px; top: auto; bottom: calc(100% + 6px); width: min(520px, calc(100% - 48px)); max-height: min(560px, var(--room, 66vh)); gap: 22px; animation-name: rise; }
+.vox-foot .pop-card section { display: grid; gap: 8px; }
+.vox-foot .pop-card h3 { font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+#vox-score:empty { display: none; }
+.vox-backings { display: grid; gap: 4px; max-height: 200px; overflow: auto; scrollbar-width: thin; }
+.vox-backing { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 14px; border-radius: 4px; background: var(--tint); text-align: left; font-size: 14px; color: var(--t); font-weight: 700; transition: background .2s; }
+.vox-backing:hover:not(:disabled) { background: var(--line); }
+.vox-backing:disabled { box-shadow: inset 4px 0 var(--t); color: var(--soft); font-weight: 400; cursor: default; opacity: 1; }
+.vox-backing span { flex: 1; min-width: 0; color: var(--ink); font-weight: 400; }
+.vox-backing small { display: block; color: var(--soft); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.vox-empty { max-width: 520px; margin: 28px auto; color: var(--text-muted); font-size: 13px; }
-.vox-empty ol, .vox-help ol { padding-left: 20px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
-.vox-empty strong, .vox-help strong { color: var(--text); }
-.vox-help { font-size: 12.5px; color: var(--text-muted); }
-.vox-help[open] > :not(summary) { display: none; }
-.vox-help[open] > .vox-pop { display: block; position: absolute; right: 12px; bottom: calc(100% + 6px); z-index: 5; width: min(520px, calc(100% - 24px)); max-height: 300px; overflow-y: auto; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: #1a2032; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
-.vox-help summary { cursor: pointer; color: var(--text); font-weight: 600; }
-.vox-help code { display: block; margin-top: 6px; padding: 8px; background: var(--bg-input); border-radius: 8px; white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
-.track-origin { font-size: 10.5px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
-body.busy .vox-act { opacity: 0.45; pointer-events: none; }
+/* 같은 것을 쓰는 일이 끝날 때까지 기다리는 단추 */
+body.busy-vox .vox-act, body.busy-pick .vox-pick, body.busy-gpu .gpu-act, body.busy-stem .stem-act { opacity: .4; pointer-events: none; }
 
-@media (max-height: 820px) {
-  body.vox-mode .right-column { gap: 8px; }
-  body.vox-mode .stage-panel { padding: 8px 14px; gap: 6px; }
-  body.vox-mode .cover-art, body.vox-mode .meta-badges { display: none; }
-  body.vox-mode .now-playing-text p { -webkit-line-clamp: 1; }
-  body.vox-mode .waveform-container { height: 46px; }
-  .vox-switch button { padding: 5px 10px; }
-  .vox-head { padding: 8px 14px; gap: 6px; }
-  .vox-foot { padding: 6px 14px; }
-}
-
-@media (max-width: 1280px) {
-  .vox-grid.edit { grid-template-columns: 66px minmax(0, 1fr) minmax(120px, 1fr); }
+@container desk (max-width: 900px) {
+  .vox-grid.edit { grid-template-columns: 66px minmax(0, 1fr) minmax(130px, 1.3fr); }
   .vox-grid.edit .vox-tools { grid-column: 2 / -1; }
-  .vox-grid.head.edit span:last-child { display: none; }
-  .vox-grid.pick { grid-template-columns: 62px minmax(90px, 1fr) repeat(3, minmax(88px, 1fr)); column-gap: 6px; }
-  .vox-editor { padding-left: 0; }
+  .vox-grid.edit.head span:last-child { display: none; }
+  .vox-grid.pick { grid-template-columns: 62px minmax(80px, 1fr) repeat(3, minmax(90px, 1fr)); column-gap: 8px; }
+  .vox-editor { padding-left: 0; grid-template-columns: minmax(0, 1fr) 80px 80px auto; }
+}
+@container desk (max-width: 600px) {
+  .vox-head, .vox-body, .vox-foot { padding-inline: 20px; }
+  .vox-grid.edit { grid-template-columns: 62px minmax(0, 1fr); row-gap: 4px; }
+  .vox-grid.edit .vox-cell, .vox-grid.edit .vox-tools { grid-column: 1 / -1; }
+  .vox-grid.edit .vox-tools { flex-wrap: wrap; }
+  .vox-grid.edit.head { display: none; }
+  .vox-grid.pick { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .vox-grid.pick > .vox-text { grid-column: 2 / -1; }
+  .vox-grid.pick.head > span { display: none; }
+  .vox-editor { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 1000px) {
+  .steps { flex: none; border: 0; border-top: 1px solid var(--line); padding-inline: 20px; }
+  body:has(.vox-empty) .desk { order: 1; } /* 아직 안이 없으면 반주와 가사부터 */
+  .steps .go { margin-inline: -20px; padding-inline: 20px; }
+  .desk { display: block; overflow: visible; }
+  .vox-body { overflow: visible; }
 }

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시안 2 레코드</title>
+<style>
+:root { --ink: #171412; --soft: #665f59; --line: #e3dfda; --tint: #f4f2ef; --t: #c8451f; color-scheme: light; }
+[data-tone="0"] { --t: #c8451f; } [data-tone="1"] { --t: #2b49c8; } [data-tone="2"] { --t: #1e6a50; } [data-tone="3"] { --t: #7d2a58; } [data-tone="4"] { --t: #0d6f7c; } [data-tone="5"] { --t: #7a6410; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.12fr) minmax(480px, 1fr); background: #fff; color: var(--ink); font: 400 15px/1.5 "Noto Sans KR", "Malgun Gothic", sans-serif; font-variant-numeric: tabular-nums; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--t); outline-offset: 2px; }
+svg { display: block; font-size: 20px; }
+
+.table { position: relative; background: var(--t); transition: background .8s; color: #fff; overflow: hidden; cursor: grab; touch-action: none; }
+.table:active { cursor: grabbing; }
+.table canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.table b, .table .flash { position: absolute; top: 14px; z-index: 1; height: 44px; display: flex; align-items: center; }
+.table b { left: 26px; font-weight: 700; font-size: 16px; pointer-events: none; }
+.table .time { position: absolute; left: 26px; bottom: 18px; font-weight: 900; font-size: clamp(38px, 5vw, 68px); line-height: 1; letter-spacing: -.04em; pointer-events: none; }
+.table .time small { font-size: 16px; font-weight: 500; letter-spacing: 0; margin-left: 8px; }
+
+main { display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: 20px 32px 0; }
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 18px; align-items: start; }
+h1 { margin: 0; font-weight: 900; font-size: clamp(30px, 3.3vw, 50px); line-height: 1.12; letter-spacing: -.045em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.top p { margin: 6px 0 0; color: var(--soft); grid-column: 1; }
+.flash { height: 44px; display: flex; align-items: center; gap: 8px; color: var(--soft); white-space: nowrap; }
+.flash i { width: 26px; height: 16px; border-radius: 8px; background: #c9c3bc; position: relative; transition: .3s; }
+.flash i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: .3s; }
+.flash.on i { background: var(--t); } .flash.on i::after { left: 12px; }
+.deck { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 14px; }
+.round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; transition: .2s; }
+.round:hover { background: var(--tint); } .round:active { transform: scale(.9); } .round.on { color: var(--t); } [data-do=fav].on svg { fill: currentColor; }
+.play { width: 62px; height: 62px; background: var(--t); color: #fff; transition: background .8s, transform .2s; }
+.play:hover { background: var(--t); transform: scale(1.06); } .play svg { font-size: 27px; }
+.bar { flex: 1 1 120px; height: 44px; margin: 0 12px; position: relative; cursor: pointer; touch-action: none; }
+.bar::before, .bar::after { content: ""; position: absolute; left: 0; right: 0; top: 20px; height: 4px; border-radius: 2px; background: var(--line); }
+.bar::after { background: var(--t); transform-origin: left; transform: scaleX(var(--p)); transition: background .8s; }
+.acts { flex: 1 1 100%; display: flex; flex-wrap: wrap; margin: 2px -12px 0; }
+.acts button { height: 44px; padding: 0 12px; border-radius: 10px; display: flex; align-items: center; gap: 7px; color: var(--soft); transition: .2s; }
+.acts button:hover { background: var(--tint); color: var(--ink); } .acts svg { font-size: 17px; }
+.level { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--soft); padding-right: 12px; } .level input { width: 84px; accent-color: var(--t); }
+.lanes { display: flex; gap: 4px; } .lanes button { opacity: .55; text-decoration: line-through; } .lanes .on { opacity: 1; text-decoration: none; background: var(--tint); color: var(--ink); }
+
+.under { display: grid; grid-template-rows: auto minmax(0, 1fr); margin: 10px -32px 0; }
+.tabs { display: flex; align-items: center; gap: 24px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+.tabs > button { flex: none; height: 50px; position: relative; color: var(--soft); white-space: nowrap; }
+.tabs > button.on { color: var(--ink); font-weight: 700; }
+.tabs > button::after { content: ""; position: absolute; inset: auto 0 -1px; height: 3px; background: var(--t); transform: scaleX(0); transition: transform .35s cubic-bezier(.2, .8, .2, 1), background .8s; }
+.tabs > button.on::after { transform: none; }
+.find { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 0 1 220px; }
+.find input { width: 100%; height: 44px; border: 0; outline: 0; background: none; font-size: 16px; }
+.pane { overflow: auto; padding: 20px 32px 28px; scrollbar-width: thin; scrollbar-color: #cbc5be transparent; }
+.songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); grid-auto-flow: dense; gap: 22px 18px; }
+.song { position: relative; }
+.song > button { display: block; width: 100%; text-align: left; }
+.sleeve { display: block; aspect-ratio: 1; position: relative; margin-right: 14px; }
+.sleeve::before { content: ""; position: absolute; inset: 5%; border-radius: 50%; background: radial-gradient(circle, #fff 0 3%, var(--t) 3.5% 17%, #171412 17.5% 100%); transform: translateX(8%); transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
+.sleeve span { position: absolute; inset: 0; background: var(--t); color: #fff; border-radius: 3px; padding: 12px; font-weight: 800; font-size: 17px; line-height: 1.22; letter-spacing: -.03em; overflow: hidden; overflow-wrap: anywhere; box-shadow: 0 10px 20px -12px rgb(0 0 0 / .5); transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
+.song > button:hover .sleeve::before { transform: translateX(26%) rotate(60deg); } .song > button:hover .sleeve span { transform: translateX(-3%); }
+.song em { position: absolute; left: 12px; bottom: 10px; color: #fff; font-style: normal; font-size: 13px; z-index: 1; }
+.song small { display: block; margin-top: 8px; color: var(--soft); font-size: 13px; }
+.song.on { grid-column: 1 / -1; display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 4px 34px; align-items: center; }
+.song.on .sleeve::before { transform: translateX(26%); }
+[data-is~=playing] .song.on .sleeve::before { animation: spin 1.8s linear infinite; }
+.nums { display: flex; flex-wrap: wrap; gap: 6px; }
+.nums button { min-width: 40px; height: 40px; border-radius: 50%; background: var(--tint); transition: .2s; } .nums button:hover { background: var(--line); } .nums .on { background: var(--t); color: #fff; font-weight: 700; }
+@keyframes spin { from { transform: translateX(26%) rotate(0); } to { transform: translateX(26%) rotate(1turn); } }
+
+.form { display: grid; gap: 14px; align-content: start; }
+.form textarea, .form input, .form select { width: 100%; border: 0; border-bottom: 2px solid var(--line); background: none; outline: 0; padding: 8px 0; font-size: 16px; resize: none; transition: border-color .3s; border-radius: 0; }
+.form textarea:focus, .form input:focus, .form select:focus { border-color: var(--t); }
+.form .ask { font-size: 22px; font-weight: 600; letter-spacing: -.02em; line-height: 1.4; field-sizing: content; min-height: 50px; }
+.form small, .lost, .form label { color: var(--soft); font-size: 13px; } .form small { display: block; margin-top: -6px; }
+.lost button { color: var(--t); text-decoration: underline; text-underline-offset: 3px; padding: 8px; }
+.words { display: flex; flex-wrap: wrap; gap: 6px; }
+.words button { height: 38px; padding: 0 14px; border-radius: 19px; background: var(--tint); transition: .25s; } .words button:hover { background: var(--line); } .words .on { background: var(--t); color: #fff; }
+.fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s cubic-bezier(.2, .8, .2, 1); margin-top: -14px; } .fold > div { overflow: hidden; visibility: hidden; transition: visibility .4s; } .fold.open { grid-template-rows: 1fr; margin-top: 0; } .fold.open > div { visibility: visible; }
+.fold textarea { height: 150px; line-height: 1.65; }
+.fine { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 20px; }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; position: sticky; bottom: -28px; margin: 0 -32px -28px; padding: 10px 20px 14px; background: #fff; }
+.go button { height: 48px; padding: 0 16px; border-radius: 24px; color: var(--soft); display: flex; align-items: center; gap: 7px; transition: .2s; } .go button:hover { background: var(--tint); } .go .on { color: var(--ink); font-weight: 700; } .go span:empty { flex: 1; }
+.go .make { background: var(--t); color: #fff; font-weight: 700; padding: 0 26px; transition: background .8s, transform .2s; } .go .make:hover { background: var(--t); transform: translateY(-2px); }
+.plans { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .plans button { text-align: left; padding: 13px 15px; border: 2px solid var(--line); border-radius: 6px; transition: .25s; animation: drop .5s cubic-bezier(.2, .8, .2, 1); } .plans button > * { display: block; font-size: 13px; } .plans .on { border-color: var(--t); background: var(--t); color: #fff; }
+.job { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 18px; align-items: center; background: var(--t); color: #fff; padding: 14px 32px; margin: 0 -32px; transition: background .8s; margin-top: 14px; }
+.job .pct { font-weight: 900; font-size: 34px; letter-spacing: -.04em; } .job strong, .job small { display: block; } .job small { font-size: 13px; } .job .round { background: rgb(0 0 0 / .22); }
+.tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; } .tags span { font-size: 13px; padding: 2px 10px; border: 1px solid rgb(255 255 255 / .6); border-radius: 12px; animation: drop .5s cubic-bezier(.2, .8, .2, 1); margin-top: 8px; }
+[data-note] { position: fixed; right: 32px; bottom: 26px; background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 6px; opacity: 0; transform: translateY(24px); pointer-events: none; transition: .35s cubic-bezier(.2, .8, .2, 1); z-index: 9; max-width: calc(100vw - 40px); } [data-note].on { opacity: 1; transform: none; }
+@keyframes drop { from { opacity: 0; transform: translateY(-14px); } }
+
+@media (max-width: 1000px) {
+  html, body { height: auto; } body { display: block; }
+  .table { height: min(46vh, 400px); }
+  main { display: block; padding-inline: 20px; } .under { display: block; margin-inline: -20px; } .job { margin-inline: -20px; padding-inline: 20px; }
+  .tabs, .pane { padding-inline: 20px; } .tabs { flex-wrap: wrap; column-gap: 20px; } .find { flex: 1 1 160px; } .pane { overflow: visible; } .go { margin-inline: -20px; bottom: 0; padding-inline: 8px 20px; }
+}
+@media (max-width: 480px) { .songs { grid-template-columns: 1fr 1fr; } .song.on { grid-template-columns: 116px minmax(0, 1fr); gap: 4px 26px; } .fine { grid-template-columns: 1fr 1fr; } .go .make { flex: 1 1 100%; justify-content: center; } .deck { gap: 0; } .play { width: 56px; height: 56px; } .bar { margin: 0 6px; flex-basis: 60px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="table"><canvas aria-label="레코드. 안쪽과 바깥쪽을 누르면 그 자리부터 듣습니다" role="img"></canvas><b>AI Music Studio</b><div class="time"><span data-text="now"></span><small data-text="total"></small></div></div>
+
+<main>
+  <div class="top"><h1 data-text="title"></h1><button class="flash" data-do="flash" data-on="flash"><i></i><span data-text="flash"></span></button><p><span data-text="nth"></span><span data-text="facts"></span></p></div>
+  <div>
+    <div class="deck">
+      <button class="round play" data-do="toggle" aria-label="재생, 멈춤"><span data-icon="play" data-if="!playing"></span><span data-icon="pause" data-if="playing"></span></button>
+      <button class="round" data-do="prev" data-icon="prev" aria-label="이전 곡"></button><button class="round" data-do="next" data-icon="next" aria-label="다음 곡"></button>
+      <div class="bar" data-seek></div>
+      <button class="round" data-do="loop" data-on="loop" data-icon="loop" aria-label="반복"></button><button class="round" data-do="fav" data-on="fav" data-icon="star" aria-label="즐겨찾기"></button>
+      <div class="acts">
+        <button data-do="retake"><span data-icon="cut"></span>여기부터 새로</button><button data-do="split" data-if="!split"><span data-icon="split"></span>스템 분리</button>
+        <span class="lanes" data-if="split" data-list="lanes"><template><button data-do="lane" data-item="title" data-press></button></template></span>
+        <button data-do="reuse"><span data-icon="reuse"></span>설정 불러오기</button><button data-do="save"><span data-icon="save"></span>받기</button>
+        <label class="level"><span data-icon="sound"></span><input type="range" min="0" max="1" step=".02" data-field="volume" aria-label="소리 크기"></label>
+      </div>
+    </div>
+    <div class="job" data-if="busy"><span class="pct" data-text="pct"></span><div><strong data-text="label"></strong><small><span data-text="stage"></span> <span data-text="heard"></span></small></div><button class="round" data-do="cancel" data-icon="stop" aria-label="멈추기"></button><div class="tags" data-list="jobtags"><template><span data-item="title"></span></template></div></div>
+  </div>
+
+  <div class="under">
+    <div class="tabs">
+      <button data-do="mode:list" data-on="list">내 곡</button><button data-do="mode:make" data-on="make">새로 만들기</button><button data-do="mode:voice" data-on="voice">보컬 얹기</button>
+      <label class="find" data-if="list"><span data-icon="find"></span><input type="search" data-field="find" placeholder="찾기" aria-label="곡 찾기"></label>
+    </div>
+    <div class="pane songs" data-if="list" data-list="tracks" data-flip>
+      <template><div class="song"><button data-do="pick"><span class="sleeve"><span data-item="title"></span><em data-item="n" data-item-if="many"></em></span><small data-item="brief"></small></button><div class="nums" data-kids><template><button data-do="pick" data-item="title" data-press></button></template></div></div></template>
+    </div>
+    <div class="pane form" data-if="make">
+      <textarea class="ask" rows="1" data-field="query" aria-label="어떤 곡인지" placeholder="어떤 곡을 만들까요?"></textarea>
+      <small data-if="said" data-text="said"></small>
+      <div class="lost" data-if="unknown">모르는 말 <span data-list="unknown"><template><button data-item="title" title="누르면 영어를 정합니다"></button></template></span></div>
+      <div class="words"><button data-word="로파이">로파이</button><button data-word="재즈">재즈</button><button data-word="시티팝">시티팝</button><button data-word="영화음악">영화음악</button><button data-word="피아노">피아노</button><button data-word="어쿠스틱 기타">어쿠스틱 기타</button><button data-word="현악">현악</button><button data-word="신스">신스</button><button data-word="잔잔한">잔잔한</button><button data-word="따뜻한">따뜻한</button><button data-word="신나는">신나는</button><button data-word="몽환적">몽환적</button></div>
+      <div class="fold" data-fold="sung"><div><textarea data-field="lyrics" aria-label="가사"></textarea></div></div>
+      <div class="fold" data-fold="more"><div><div class="fine"><label>제목<input data-field="title" placeholder="알아서"></label><label>길이(초)<input type="number" data-field="seconds" placeholder="알아서" min="5" max="600"></label><label>BPM<input type="number" data-field="bpm" placeholder="알아서"></label><label>키<select data-field="key"><option value="">알아서</option><option>C major</option><option>G major</option><option>D major</option><option>F major</option><option>A minor</option><option>E minor</option><option>D minor</option></select></label><label>곡 수<select data-field="count"><option value="1">1곡</option><option value="2">2곡</option><option value="3">3곡</option><option value="4">4곡</option></select></label></div></div></div>
+      <div class="plans" data-if="plans" data-list="plans"><template><button data-do="planPick" data-press><strong data-item="title"></strong><span data-item="facts"></span><span data-item="caption"></span></button></template></div>
+      <div class="go"><button data-do="sung" data-on="sung"><span data-icon="mic"></span>가사</button><button data-do="more" data-on="more"><span data-icon="more"></span>세부 설정</button><span></span><button data-do="plan">계획 먼저 보기</button><button class="make" data-do="make" data-text="make"></button></div>
+    </div>
+    <div class="pane form" data-if="voice">
+      <small>반주는 지금 올려 둔 곡을 씁니다. 가사를 적으면 곡의 구간에 맞춰 놓습니다.</small><textarea data-field="lyrics" rows="8" aria-label="얹을 가사" style="line-height:1.65"></textarea>
+      <div class="go"><span></span><button class="make" data-do="save">세 가지 안 만들기</button></div>
+    </div>
+  </div>
+</main>
+<div data-note role="status"></div>
+
+<script src="core.js"></script>
+<script src="hooks.js"></script>
+<script>
+{
+  /* 레코드: 곡의 파형이 판의 홈이 된다. 바늘이 바깥에서 안으로 들어가고, 곡을 만들 때는 빈 판에 홈을 판다 */
+  const core = makeStudio(), TAU = Math.PI * 2, TURNS = 40, IN = .36, OUT = .965;
+  hook(core);
+  document.querySelectorAll("[data-fold]").forEach((f) => core.on("form", () => f.classList.toggle("open", core.s[f.dataset.fold])));
+  const box = document.querySelector(".table"), [c, size] = canvas(box.querySelector("canvas"), core);
+  const lerp = (a, b, k) => a + (b - a) * k, ease = (x) => 1 - (1 - x) ** 4;
+  let disc = null, old = null, swap = 1, spin = 0, turn = 0, arm = OUT + .12, lift = 1, name = "", drawn = 0;
+
+  /** 판 한 장. 홈의 흔들림이 그 자리의 소리 크기다 */
+  function press(wave, color) {
+    const n = 900, e = document.createElement("canvas"), x = e.getContext("2d"), gap = (OUT - IN) / TURNS;
+    e.width = e.height = n;
+    x.translate(n / 2, n / 2);
+    x.strokeStyle = color;
+    for (let i = 0; i < WAVE; i++) {                       // 파형 한 칸이 홈 한 토막. 클수록 굵고 밝고 많이 흔들린다
+      const v = wave[i], u0 = i / WAVE, u1 = (i + 1) / WAVE;
+      x.beginPath();
+      for (let j = 0; j <= 14; j++) {
+        const u = lerp(u0, u1, j / 14), a = -u * TURNS * TAU, r = (OUT - u * (OUT - IN) + Math.sin(u * TURNS * 71) * v * gap * .3) * n / 2;
+        j ? x.lineTo(Math.cos(a) * r, Math.sin(a) * r) : x.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      x.globalAlpha = .28 + .72 * v;
+      x.lineWidth = .7 + 2.1 * v;
+      x.stroke();
+    }
+    return e;
+  }
+  const make = (wave) => ({ plain: press(wave, "#6a645f"), heard: press(wave, "#fff"), wave });
+  core.on("track", () => { if (disc && core.s.picked !== name) { old = disc; swap = 0; } name = core.s.picked; disc = null; drawn = 0; });
+
+  function plate(d, x, y, R, angle, u, tone, texts) {
+    c.save();
+    c.translate(x, y);
+    c.fillStyle = "rgb(0 0 0 / .28)"; c.beginPath(); c.arc(R * .035, R * .05, R, 0, TAU); c.fill();
+    c.fillStyle = "#151311"; c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fill();
+    const ring = (img, from, to) => { if (!img || from <= to) return; c.save(); c.beginPath(); c.arc(0, 0, from * R, 0, TAU); c.arc(0, 0, to * R, 0, TAU, true); c.clip(); c.rotate(angle); c.drawImage(img, -R, -R, R * 2, R * 2); c.restore(); };
+    const r = lerp(OUT, IN, u);
+    ring(d?.heard, 1, r);
+    if (!d?.cutting) ring(d?.plain, r, IN - .02);
+    const shine = c.createConicGradient(-.5, 0, 0);
+    [[0, 0], [.07, .2], [.14, 0], [.5, 0], [.57, .14], [.64, 0], [1, 0]].forEach(([p, a]) => shine.addColorStop(p, `rgb(255 255 255 / ${a})`));
+    c.fillStyle = shine; c.beginPath(); c.arc(0, 0, R * .99, 0, TAU); c.arc(0, 0, R * .32, 0, TAU, true); c.fill();
+    c.rotate(angle);
+    c.fillStyle = "#f6f3ee"; c.beginPath(); c.arc(0, 0, R * .31, 0, TAU); c.fill();
+    c.fillStyle = tone; c.beginPath(); c.arc(0, 0, R * .31, Math.PI, TAU); c.fill();
+    c.textAlign = "center"; c.fillStyle = "#fff"; c.font = `900 ${R * .066}px "Noto Sans KR", sans-serif`;
+    c.fillText(texts[0].length > 9 ? texts[0].slice(0, 8) + "…" : texts[0], 0, -R * .09);
+    c.fillStyle = "#171412"; c.font = `500 ${R * .042}px "Noto Sans KR", sans-serif`; c.fillText(texts[1], 0, R * .1); c.fillText(texts[2], 0, R * .16);
+    c.fillStyle = tone; c.beginPath(); c.arc(0, 0, R * .018, 0, TAU); c.fill();
+    c.restore();
+  }
+
+  const place = () => { const { w, h } = size, R = Math.min(w * .5, h * .52, 560); return { x: w * .44, y: h * .5, R }; };
+  core.paint((g) => {
+    const { w, h } = size, { x, y, R } = place(), t = core.track(), song = g.song, tone = getComputedStyle(document.documentElement).getPropertyValue("--t");
+    if (!w || !t) return;
+    // 파형이 자리 잡는 동안만 판을 다시 찍는다
+    const src = song ? song.wave : g.wave, sum = src.reduce((a, b) => a + b, 0);
+    if (!disc || Math.abs(sum - drawn) > .4 && g.now - (disc.at || 0) > .07 || disc.cutting !== Boolean(song)) { disc = Object.assign(make(src), { cutting: Boolean(song), at: g.now }); drawn = sum; }
+    spin = lerp(spin, g.playing ? 1 : song?.made ? 1.6 : 0, .05);
+    turn += g.dt * spin * TAU * .5 * core.s.form.rate * (g.still ? 0 : 1);
+    swap = Math.min(1, swap + g.dt / .75);
+    if (g.still) swap = 1;
+    if (swap < 1) core.wake(300);
+    c.clearRect(0, 0, w, h);
+    const u = song ? song.made : g.p, k = ease(swap), pulse = 1 + g.hit * .006;
+    if (old && swap < 1) plate(old, x - (w + R) * k, y, R, turn - k * 3, 1, tone, ["", "", ""]);
+    const label = song ? [song.label, "만드는 중", `${song.bpm} BPM`] : [t.base, t.bpm ? `${t.bpm} BPM` : "", t.key];
+    plate(disc, x + (w * .62 + R) * (1 - k), y, R * pulse, turn + (1 - k) * 3, u, tone, label);
+    // 바늘
+    const want = song ? lerp(OUT, IN, song.made) : g.playing || g.t > 0 ? lerp(OUT, IN, g.p) : OUT + .1;
+    arm = g.still ? want : lerp(arm, swap < 1 ? OUT + .16 : want, .12);
+    lift = lerp(lift, (g.playing || song) && swap === 1 ? 0 : 1, .12);
+    if (Math.abs(arm - want) > .002 || lift > .01 && lift < .99) core.wake(200);
+    const px = Math.min(w - 54, x + R * 1.02), py = Math.max(60, y - R * .86), a = .06 + Math.sin(g.now * 40) * .0012 * g.level, nx = x + Math.cos(a) * arm * R, ny = y + Math.sin(a) * arm * R;
+    const dx = nx - px, dy = ny - py, L = Math.hypot(dx, dy) || 1, ex = nx - (dx / L) * R * .15 + (dy / L) * -R * .05, ey = ny - (dy / L) * R * .15 + (dx / L) * R * .05;
+    const draw = (ox, oy, tube, head) => {
+      c.save(); c.translate(ox, oy); c.lineCap = "round"; c.lineJoin = "round";
+      c.strokeStyle = tube; c.lineWidth = Math.max(6, R * .024); c.beginPath(); c.moveTo(px - (dx / L) * R * .13, py - (dy / L) * R * .13); c.lineTo(px, py); c.lineTo(ex, ey); c.stroke();
+      c.strokeStyle = head; c.lineWidth = Math.max(13, R * .055); c.beginPath(); c.moveTo(ex, ey); c.lineTo(nx, ny); c.stroke();
+      c.fillStyle = head; c.beginPath(); c.arc(px, py, R * .062, 0, TAU); c.fill(); c.restore();
+    };
+    draw(5 + lift * 9, 8 + lift * 14, "rgb(0 0 0 / .3)", "rgb(0 0 0 / .3)");
+    draw(0, -lift * 5, "#f3efe9", "#2a2623");
+    c.fillStyle = "#f3efe9"; c.beginPath(); c.arc(px, py - lift * 5, R * .026, 0, TAU); c.fill();
+    if (song?.made && !g.still) for (let i = 0; i < 7; i++) { // 홈을 파며 나오는 부스러기
+      const q = (g.now * 1.7 + i / 7) % 1; c.fillStyle = `rgb(255 255 255 / ${1 - q})`; c.beginPath(); c.arc(nx + Math.sin(i * 9 + 1) * q * 46, ny + q * 70 - 26 * Math.sin(q * 3), 2.4 * (1 - q) + .6, 0, TAU); c.fill();
+    }
+  });
+  const to = (e) => { const b = box.getBoundingClientRect(), { x, y, R } = place(), d = Math.hypot(e.clientX - b.left - x, e.clientY - b.top - y) / R; if (d > .3 && d < 1.12 && !core.onStage()) core.act.seek((OUT - d) / (OUT - IN)); };
+  box.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; box.setPointerCapture(e.pointerId); to(e); });
+  box.addEventListener("pointermove", (e) => box.hasPointerCapture(e.pointerId) && to(e));
+  core.act.mode("list");
+  core.start();
+}
+</script>
+</body>
+</html>

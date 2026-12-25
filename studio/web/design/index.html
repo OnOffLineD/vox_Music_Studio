@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>디자인 시안 · AI Music Studio</title>
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: 48px minmax(0, 1fr); background: #0e0f11; color: #f1f0ec; font: 400 14px/1.4 "Noto Sans KR", "Malgun Gothic", sans-serif; }
+nav { display: flex; align-items: center; gap: 4px; padding: 0 12px; overflow: hidden; }
+nav button { height: 44px; border: 0; background: none; color: #a9acb2; font: inherit; padding: 0 14px; cursor: pointer; position: relative; white-space: nowrap; }
+nav button::after { content: ""; position: absolute; inset: auto 14px 6px; height: 2px; background: #f1f0ec; transform: scaleX(0); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+nav button[aria-current=true] { color: #f1f0ec; font-weight: 700; }
+nav button[aria-current=true]::after { transform: none; }
+:focus-visible { outline: 2px solid #86c5ff; outline-offset: -2px; }
+p { margin: 0 0 0 auto; color: #a9acb2; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+@media (max-width: 760px) { p { display: none; } }
+@media (prefers-reduced-motion: reduce) { nav button::after { transition: none; } }
+</style>
+</head>
+<body>
+<nav aria-label="시안 고르기">
+  <button data-page="wave" title="숫자 키 1">1 물결</button><button data-page="record" title="숫자 키 2">2 레코드</button><button data-page="tracks" title="숫자 키 3">3 트랙</button>
+  <p>만들기와 스템 분리는 흉내입니다. 곡은 바뀌지 않습니다.</p>
+</nav>
+<iframe title="고른 시안" allow="autoplay"></iframe>
+<script>
+{
+  const buttons = [...document.querySelectorAll("button")], frame = document.querySelector("iframe");
+  const open = (name) => {
+    const b = buttons.find((x) => x.dataset.page === name) || buttons[0];
+    buttons.forEach((x) => x.setAttribute("aria-current", x === b));
+    history.replaceState(null, "", `#${b.dataset.page}`);
+    frame.contentWindow.location.replace(`${b.dataset.page}.html`); // 앞의 시안은 떠나면서 소리가 꺼진다
+  };
+  const key = (e) => { const b = !e.target.matches?.("input, textarea, select") && buttons[+e.key - 1]; if (b) open(b.dataset.page); };
+  buttons.forEach((b) => (b.onclick = () => open(b.dataset.page)));
+  document.addEventListener("keydown", key);
+  frame.addEventListener("load", () => { try { frame.contentDocument.addEventListener("keydown", key); frame.contentWindow.focus(); } catch { /* 파일로 열면 브라우저가 막는다. 단추로 고른다 */ } });
+  addEventListener("hashchange", () => open(location.hash.slice(1)));
+  open(location.hash.slice(1));
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시안 1 물결</title>
+<style>
+:root { --ink: #14161a; --soft: #5f646d; --line: #e4e6e9; --tint: #f4f5f6; --hot: #d92f16; color-scheme: light; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid: 60px minmax(0, 1fr) / 320px minmax(0, 1fr); background: #fff; color: var(--ink); font: 400 15px/1.5 "Noto Sans KR", "Malgun Gothic", sans-serif; font-variant-numeric: tabular-nums; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+svg { display: block; font-size: 20px; }
+
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 28px; padding: 0 24px; }
+header b { font-weight: 700; font-size: 16px; }
+nav { display: flex; gap: 8px; }
+nav button { height: 44px; padding: 0 8px; color: var(--soft); position: relative; }
+nav button::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 8px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+nav .on { color: var(--ink); font-weight: 600; }
+nav .on::after { transform: none; }
+.flash { margin-left: auto; height: 44px; display: flex; align-items: center; gap: 9px; color: var(--soft); }
+.flash i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--soft); transition: .3s; }
+.flash.on i { background: var(--hot); border-color: var(--hot); }
+
+aside { display: flex; flex-direction: column; padding: 4px 12px 0 24px; }
+.find { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.find input { flex: 1; height: 44px; border: 0; background: none; outline: 0; font-size: 16px; }
+.find:focus-within { border-color: var(--ink); }
+.find button { width: 44px; height: 44px; display: grid; place-items: center; color: var(--soft); }
+.find button.on { color: var(--hot); }
+.find button.on svg { fill: currentColor; }
+.songs { flex: 1; overflow: auto; margin: 0 -8px; padding: 0 0 20px; scrollbar-width: thin; scrollbar-color: #cfd2d6 transparent; }
+.song { border-radius: 12px; transition: background .25s; }
+.song:hover { background: var(--tint); }
+.song.on { background: var(--tint); }
+.song > button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 10px 12px; text-align: left; }
+.song strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song.on strong { font-weight: 700; }
+.song small { grid-column: 1; color: var(--soft); font-size: 13px; }
+.song em { font-style: normal; font-size: 13px; color: var(--soft); }
+.eq { display: none; align-items: flex-end; gap: 2px; height: 14px; }
+.eq i { width: 3px; background: var(--hot); height: calc(20% + 80% * var(--level) * var(--k)); }
+[data-is~=playing] .song.on .eq { display: flex; }
+[data-is~=playing] .song.on em { display: none; }
+.nums { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 8px 12px; }
+.nums button { min-width: 34px; height: 36px; border-radius: 18px; padding: 0 6px; background: #fff; color: var(--soft); transition: .2s; }
+.nums button:hover { color: var(--ink); }
+.nums .on { background: var(--ink); color: #fff; }
+
+main { display: grid; grid-template-rows: auto minmax(120px, 1fr) auto auto; padding: 0 0 20px; }
+.head { padding: 12px 48px 0; }
+h1 { margin: 0; font-weight: 300; font-size: clamp(32px, 4.2vw, 58px); line-height: 1.12; letter-spacing: -.035em; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: .08em; }
+.head p { margin: 10px 0 0; color: var(--soft); }
+.stage { position: relative; cursor: pointer; touch-action: none; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage::before { content: attr(data-at); position: absolute; left: clamp(28px, calc(var(--at, 0) * 100%), 100% - 28px); top: 6px; translate: -50% 0; padding: 2px 9px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 1; }
+.stage::after { content: ""; position: absolute; left: calc(var(--at, 0) * 100%); top: 34px; bottom: 12px; width: 1px; background: var(--ink); opacity: 0; transition: opacity .2s; }
+.stage[data-at]:hover::before { opacity: 1; }
+.stage[data-at]:hover::after { opacity: .35; }
+
+.deck { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px 20px; padding: 0 48px; }
+.time { font-size: 15px; color: var(--soft); display: flex; gap: 8px; }
+.time b { color: var(--ink); font-weight: 600; }
+.keys { display: flex; align-items: center; gap: 8px; }
+.round { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; transition: background .2s, transform .2s; }
+.round:hover { background: var(--tint); }
+.round:active { transform: scale(.92); }
+.round.on { color: var(--hot); }
+.play { width: 66px; height: 66px; background: var(--ink); color: #fff; }
+.play:hover { background: #000; transform: scale(1.05); }
+.play svg { font-size: 28px; }
+.side { justify-self: end; display: flex; align-items: center; gap: 8px; color: var(--soft); }
+input[type=range] { width: 96px; accent-color: var(--ink); }
+.side select { border: 0; background: none; height: 44px; cursor: pointer; }
+.acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; min-height: 44px; }
+.acts button { height: 44px; padding: 0 13px; border-radius: 22px; display: flex; align-items: center; gap: 7px; color: var(--soft); transition: .2s; }
+.acts button:hover { background: var(--tint); color: var(--ink); }
+.acts svg { font-size: 17px; }
+.lanes { display: flex; gap: 4px; }
+.lanes button { text-decoration: line-through; opacity: .6; }
+.lanes .on { background: var(--tint); color: var(--ink); text-decoration: none; opacity: 1; }
+
+.dock { justify-self: center; width: min(860px, 100% - 48px); margin-top: 10px; border: 1px solid #cfd2d7; border-radius: 22px; background: #fff; transition: border-color .3s, box-shadow .3s; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: #cfd2d6 transparent; max-height: max(230px, calc(100vh - 450px)); position: relative; }
+.dock:focus-within { border-color: var(--ink); box-shadow: 0 18px 50px -22px rgb(20 22 26 / .35); }
+.dock textarea, .dock input, .dock select { width: 100%; border: 0; background: none; outline: 0; resize: none; font-size: 16px; }
+.dock .ask { padding: 16px 20px 4px; field-sizing: content; min-height: 44px; max-height: 120px; line-height: 1.5; display: block; }
+.dock small { display: block; padding: 0 20px; color: var(--soft); font-size: 13px; }
+.lost { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 20px; color: var(--soft); font-size: 13px; }
+.lost button { padding: 8px; text-decoration: underline; text-underline-offset: 3px; color: var(--hot); }
+.fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s cubic-bezier(.2, .8, .2, 1); }
+.fold.open, .dock:focus-within .words { grid-template-rows: 1fr; }
+.fold > div { overflow: hidden; visibility: hidden; transition: visibility .4s; }
+.fold.open > div, .dock:focus-within .words > div { visibility: visible; }
+.words span { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px 4px; }
+.words button { height: 36px; padding: 0 14px; border-radius: 18px; background: var(--tint); transition: .2s; }
+.words button:hover { background: #e7e9ec; }
+.words .on { background: var(--ink); color: #fff; }
+.lyrics textarea { display: block; margin: 10px 20px 0; width: calc(100% - 40px); height: 116px; padding: 12px 0; border-top: 1px solid var(--line); line-height: 1.65; }
+.fine > div > div { display: grid; grid-template-columns: 1.5fr repeat(4, 1fr); gap: 0 18px; margin: 10px 20px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.fine label { font-size: 13px; color: var(--soft); }
+.fine input, .fine select { height: 40px; color: var(--ink); }
+.go { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 8px 10px 10px 12px; position: sticky; bottom: 0; background: #fff; }
+.go > button { height: 44px; padding: 0 12px; border-radius: 22px; display: flex; align-items: center; gap: 7px; color: var(--soft); }
+.go > button:hover { background: var(--tint); }
+.go > .on { color: var(--ink); font-weight: 600; }
+.go span { flex: 1; }
+.go .make { background: var(--hot); color: #fff; font-weight: 600; padding: 0 22px; transition: transform .2s, background .2s; }
+.go .make:hover { background: #bb2510; transform: translateY(-1px); }
+.plans { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 14px 16px 4px; }
+.plans button { text-align: left; padding: 12px; border-radius: 14px; background: var(--tint); transition: .25s; animation: rise .45s cubic-bezier(.2, .8, .2, 1); }
+.plans strong { font-weight: 600; } .plans button > * { display: block; font-size: 13px; } .plans .on { background: var(--ink); color: #fff; }
+.job { padding: 18px 20px; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 2px 14px; }
+.job strong { font-size: 17px; } .job small { padding: 0; grid-column: 1; } .job .pct { font-size: 28px; font-weight: 300; grid-row: 1 / 3; grid-column: 2; }
+.job .round { grid-row: 1 / 3; grid-column: 3; background: var(--tint); }
+.job::before { content: ""; position: absolute; left: 0; top: 0; height: 3px; width: 100%; background: var(--hot); transform-origin: left; transform: scaleX(var(--job)); }
+.tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.tags span { padding: 3px 11px; border-radius: 14px; background: var(--tint); font-size: 13px; animation: rise .45s cubic-bezier(.2, .8, .2, 1); }
+.voice { padding: 18px 20px 4px; display: grid; gap: 6px; } .voice textarea { height: 120px; line-height: 1.65; } .voice p { margin: 0; color: var(--soft); }
+[data-note] { position: fixed; left: 50%; bottom: 26px; translate: -50% 30px; background: var(--ink); color: #fff; padding: 11px 20px; border-radius: 22px; opacity: 0; pointer-events: none; transition: .35s cubic-bezier(.2, .8, .2, 1); z-index: 9; }
+[data-note].on { opacity: 1; translate: -50% 0; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+
+@media (max-width: 1240px) { .deck { padding-inline: 24px; column-gap: 8px; } .side { gap: 4px; } .side input { width: 64px; } }
+@media (max-width: 960px) {
+  html, body { height: auto; }
+  body { display: flex; flex-direction: column; } aside { order: 2; }
+  header { gap: 18px; padding: 0 18px; }
+  main { display: block; padding-bottom: 12px; }
+  .head, .deck { padding-inline: 18px; }
+  .stage { height: 200px; }
+  .side input { width: 96px; } .deck { grid-template-columns: 1fr auto; } .keys { justify-self: end; } .side { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; } .acts { justify-content: flex-start; margin-inline: -12px; }
+  .dock { margin-inline: auto; width: calc(100% - 28px); max-height: none; }
+  .plans { grid-template-columns: 1fr 1fr; } .fine > div > div { grid-template-columns: 1fr 1fr; }
+  aside { padding: 8px 18px 0; } .songs { overflow: visible; }
+}
+@media (max-width: 480px) { .keys { gap: 0; } .round:not(.play) { width: 44px; } .play { width: 58px; height: 58px; } header b { display: none; } .go > span { display: none; } .go .make { flex: 1 1 100%; justify-content: center; } }
+@media (max-height: 760px) and (min-width: 961px) { h1 { font-size: 34px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <b>AI Music Studio</b>
+  <nav><button data-do="mode:make" data-on="make">만들기</button><button data-do="mode:voice" data-on="voice">보컬</button></nav>
+  <button class="flash" data-do="flash" data-on="flash"><i></i><span data-text="flash"></span></button>
+</header>
+
+<aside aria-label="내 곡">
+  <div class="find"><span data-icon="find"></span><input type="search" data-field="find" placeholder="제목, 분위기, 악기" aria-label="곡 찾기"><button data-do="favOnly" data-on="favOnly" data-icon="star" aria-label="즐겨찾기만 보기"></button></div>
+  <div class="songs" data-list="tracks" data-flip>
+    <template><div class="song"><button data-do="pick"><strong data-item="title"></strong><em data-item="n" data-item-if="many"></em><span class="eq"><i style="--k:.9"></i><i style="--k:1.4"></i><i style="--k:1.1"></i></span><small data-item="facts"></small></button>
+      <div class="nums" data-kids><template><button data-do="pick" data-item="title" data-press></button></template></div></div></template>
+  </div>
+</aside>
+
+<main>
+  <div class="head"><h1 data-text="title"></h1><p><span data-text="nth"></span><span data-text="facts"></span></p></div>
+  <div class="stage" data-seek aria-label="재생 위치"><canvas></canvas></div>
+  <div class="deck">
+    <div class="time"><b data-text="now"></b><span data-text="total"></span></div>
+    <div class="keys">
+      <button class="round" data-do="loop" data-on="loop" data-icon="loop" aria-label="반복"></button><button class="round" data-do="prev" data-icon="prev" aria-label="이전 곡"></button>
+      <button class="round play" data-do="toggle" aria-label="재생, 멈춤"><span data-icon="play" data-if="!playing"></span><span data-icon="pause" data-if="playing"></span></button>
+      <button class="round" data-do="next" data-icon="next" aria-label="다음 곡"></button><button class="round" data-do="fav" data-on="fav" data-icon="star" aria-label="즐겨찾기"></button>
+    </div>
+    <div class="side"><select data-field="rate" aria-label="재생 속도"><option value="0.75">0.75배</option><option value="1">1배</option><option value="1.25">1.25배</option></select><span data-icon="sound"></span><input type="range" min="0" max="1" step=".02" data-field="volume" aria-label="소리 크기"></div>
+    <div class="acts">
+      <button data-do="retake"><span data-icon="cut"></span>여기부터 새로</button>
+      <button data-do="split" data-if="!split"><span data-icon="split"></span>스템 분리</button>
+      <span class="lanes" data-if="split" data-list="lanes"><template><button data-do="lane" data-item="title" data-press></button></template></span>
+      <button data-do="voice"><span data-icon="mic"></span>보컬 얹기</button><button data-do="reuse"><span data-icon="reuse"></span>설정 불러오기</button><button data-do="save"><span data-icon="save"></span>받기</button>
+    </div>
+  </div>
+
+  <section class="dock" aria-label="새로 만들기">
+    <div class="job" data-if="busy">
+      <strong data-text="label"></strong><small><span data-text="stage"></span> <span data-text="heard"></span></small><span class="pct" data-text="pct"></span><button class="round" data-do="cancel" data-icon="stop" aria-label="멈추기"></button>
+      <div class="tags" data-list="jobtags"><template><span data-item="title"></span></template></div>
+    </div>
+    <div data-if="!busy make">
+      <div class="plans" data-if="plans" data-list="plans"><template><button data-do="planPick" data-press><strong data-item="title"></strong><span data-item="facts"></span><span data-item="caption"></span></button></template></div>
+      <textarea class="ask" rows="1" data-field="query" aria-label="어떤 곡인지" placeholder="어떤 곡을 만들까요? 예: 잔잔한, 피아노, 비 오는 밤"></textarea>
+      <small data-if="said" data-text="said"></small>
+      <div class="lost" data-if="unknown">모르는 말 <span data-list="unknown"><template><button data-item="title" title="누르면 영어를 정합니다"></button></template></span></div>
+      <div class="fold words"><div><span>
+        <button data-word="로파이">로파이</button><button data-word="재즈">재즈</button><button data-word="시티팝">시티팝</button><button data-word="영화음악">영화음악</button><button data-word="피아노">피아노</button><button data-word="어쿠스틱 기타">어쿠스틱 기타</button><button data-word="현악">현악</button><button data-word="신스">신스</button><button data-word="잔잔한">잔잔한</button><button data-word="따뜻한">따뜻한</button><button data-word="신나는">신나는</button><button data-word="몽환적">몽환적</button>
+      </span></div></div>
+      <div class="fold lyrics" data-fold="sung"><div><textarea data-field="lyrics" aria-label="가사"></textarea></div></div>
+      <div class="fold fine" data-fold="more"><div><div>
+        <label>제목<input data-field="title" placeholder="알아서"></label><label>길이(초)<input type="number" data-field="seconds" placeholder="알아서" min="5" max="600"></label><label>BPM<input type="number" data-field="bpm" placeholder="알아서"></label>
+        <label>키<select data-field="key"><option value="">알아서</option><option>C major</option><option>G major</option><option>D major</option><option>F major</option><option>A minor</option><option>E minor</option><option>D minor</option></select></label>
+        <label>곡 수<select data-field="count"><option value="1">1곡</option><option value="2">2곡</option><option value="3">3곡</option><option value="4">4곡</option></select></label>
+      </div></div></div>
+      <div class="go"><button data-do="sung" data-on="sung"><span data-icon="mic"></span>가사</button><button data-do="more" data-on="more"><span data-icon="more"></span>세부 설정</button><span></span><button data-do="plan">계획 먼저 보기</button><button class="make" data-do="make" data-text="make"></button></div>
+    </div>
+    <div data-if="!busy voice">
+      <div class="voice"><p>반주: <b data-text="title"></b></p><textarea data-field="lyrics" aria-label="얹을 가사"></textarea></div>
+      <div class="go"><span></span><button data-do="mode:make">그만두기</button><button class="make" data-do="save">세 가지 안 만들기</button></div>
+    </div>
+  </section>
+</main>
+<div data-note role="status"></div>
+
+<script src="core.js"></script>
+<script src="hooks.js"></script>
+<script>
+{
+  /* 물결: 곡의 파형을 악기의 현 열세 줄로 편다. 소리가 나면 현이 떨고, 곡을 만들 때는 왼쪽부터 현이 튕겨 나온다 */
+  const core = makeStudio();
+  hook(core);
+  const el = document.querySelector("canvas"), [c, size] = canvas(el, core), N = 13, STEP = 6;
+  const seen = LANES.map(() => 1);
+  document.querySelectorAll("[data-fold]").forEach((f) => core.on("form", () => f.classList.toggle("open", core.s[f.dataset.fold])));
+
+  core.paint((g) => {
+    const { w, h } = size, mid = h / 2, song = g.song, tall = Math.min(h * .43, 190);
+    c.clearRect(0, 0, w, h);
+    LANES.forEach(([name], i) => (seen[i] += ((core.s.split.has(core.s.picked) && core.s.mute.has(name) ? 0 : 1) - seen[i]) * .12));
+    const edge = (song ? song.made : g.p) * w, wave = song ? song.wave : g.wave, wait = song && !song.made;
+    const env = []; // 이웃 칸과 섞어 현처럼 매끈하게
+    for (let x = 0; x <= w + STEP; x += STEP) {
+      const i = Math.min(WAVE - 1, (x / w) * WAVE);
+      let sum = 0, all = 0;
+      for (let d = -5; d <= 5; d++) { const q = Math.exp(-d * d / 9), v = wave[Math.round(i) + d]; if (v !== undefined) { sum += v * q; all += q; } }
+      env.push(sum / all);
+    }
+    for (let k = 0; k < N; k++) {
+      const f = (k - (N - 1) / 2) / ((N - 1) / 2), band = g.bands[2 + Math.abs(k - 6) * 3], y = [];
+      for (let x = 0; x <= w + STEP; x += STEP) {
+        const u = Math.min(1, x / w);
+        const pull = Math.exp(-(((x - edge) / 90) ** 2)), end = Math.min(1, u * 24, (1 - u) * 24);
+        let v = env[x / STEP] * seen[k % 4] * f * tall * 1.1;
+        if (song) v = x <= edge && !wait ? v : 0;
+        v += Math.sin(x / 34 + k * .9 - g.now * 9) * band * (3 + 20 * pull);
+        if (song) v += Math.sin(x / (wait ? 90 : 16) - g.now * (wait ? 3 : 26) + k * .35) * (wait ? 7 : 26 * pull) * (g.still ? 0 : 1);
+        y.push(mid + (v * end) + f * 9);
+      }
+      const line = (from, to, color, width) => {
+        c.save(); c.beginPath(); c.rect(from, 0, to - from, h); c.clip(); c.beginPath();
+        c.moveTo(0, y[0]);
+        for (let i = 1; i < y.length; i++) c.quadraticCurveTo((i - 1) * STEP, y[i - 1], (i - .5) * STEP, (y[i - 1] + y[i]) / 2);
+        c.strokeStyle = color; c.lineWidth = width; c.stroke(); c.restore();
+      };
+      line(edge, w, "#b9bdc4", 1);
+      line(0, edge, "#d92f16", 1.6);
+    }
+    if (!wait) { c.fillStyle = "#d92f16"; c.beginPath(); c.arc(edge, mid, 5 + 5 * g.hit, 0, 7); c.fill(); }
+  });
+  core.start();
+}
+</script>
+</body>
+</html>
