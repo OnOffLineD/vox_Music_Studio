@@ -54,7 +54,7 @@ def _parse(path: Path, kind: type) -> Any:
 
 def _write(path: Path, data: Any) -> None:
     """임시 파일에 끝까지 적은 뒤 바꾼다. 도중에 꺼지거나 디스크가 가득 차도 원래 파일은 그대로다"""
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)

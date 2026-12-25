@@ -149,7 +149,7 @@ def main() -> int:
 
     from flash import Flash  # flash.py가 이 파일을 쓰므로 여기서 부른다
     if Flash().find(wide=True):
-        return stop("Flash가 켜져 있습니다. 스튜디오의 'Flash 설정'에서 끈 뒤 다시 해 주세요.")
+        return stop("Flash가 켜져 있습니다. 스튜디오 화면 위의 'Flash 켜짐'을 눌러 끈 뒤 다시 해 주세요.")
 
     smi = shutil.which("nvidia-smi")
     if smi:
@@ -187,7 +187,7 @@ def main() -> int:
         say(f"\n참고: 공식 설치 스크립트가 같은 모델을 {dup} 에도 받아 두었습니다.")
         say("스튜디오는 ace_music 폴더의 모델을 씁니다. Flash로 곡이 잘 만들어지는 것을 확인한 뒤 지워도 됩니다.")
     say("\n설치가 끝났습니다. 아직 켜지 않았으므로 그래픽 메모리는 그대로입니다.")
-    say("곡을 만들 때 스튜디오 화면 위 'Flash 설정'에서 켜세요.")
+    say("곡을 만들 때 스튜디오 화면 위의 'Flash 꺼짐'을 눌러 켜세요.")
     return 0
 
 

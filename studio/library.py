@@ -179,6 +179,20 @@ class TrackLibrary:
             result.append(dict(item, score=Path(item["file_path"]).with_suffix(".abc").exists()))
         return result
 
+    def flash_ids(self) -> set[str]:
+        """목록 전체(파일이 잠깐 안 보이는 곡 포함)와 날마다 남긴 사본에 적힌 flash_id 모음"""
+        with self._lock:
+            self._refresh()
+            ids = {str(t["flash_id"]) for t in self._tracks if t.get("flash_id")}
+        for f in self._dailies():
+            try:
+                rows = json.loads(f.read_text(encoding="utf-8-sig"))
+                if isinstance(rows, list):
+                    ids.update(str(t["flash_id"]) for t in rows if isinstance(t, dict) and t.get("flash_id"))
+            except (OSError, ValueError):
+                continue
+        return ids
+
     def get_track(self, track_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             self._refresh()
@@ -220,7 +234,7 @@ class TrackLibrary:
             try:
                 for x in (f, f.with_suffix(".json"), f.with_suffix(".abc")):
                     x.unlink(missing_ok=True)
-                if not any(f.parent.iterdir()):            # 함께 만든 곡이 없으면 빈 폴더도 지운다
+                if f.parent.resolve() != self.songs_dir.resolve() and not any(f.parent.iterdir()):            # 함께 만든 곡이 없으면 빈 폴더도 지운다
                     f.parent.rmdir()
             except OSError as e:
                 LOG.warning("목록에서 뺀 곡의 파일이 남았습니다: %s", e)

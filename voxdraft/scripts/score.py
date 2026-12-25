@@ -159,6 +159,75 @@ def write(notes, harmony, bpm, per, bars, sections, vocal=True):
 
 
 # ---------- 반주용 악보 ----------
+def shorten(text, seconds):
+    """악보를 정한 길이에 맞게 줄인다. 앞에서부터 마디째로 남기고 으뜸화음을 길게 눌러 끝낸다.
+
+    Flash는 100초보다 짧은 길이를 부탁해도 악보는 1분 넘게 쓰고 소리만 자른다(30초 -> 65~68초, 7.3초 -> 105~109초).
+    돌려주는 값: abc, bars(앞에서 남긴 마디 수. 0이면 줄이지 않고 그대로), was(원래 길이, 초).
+    """
+    r = read(text)
+    sec = lambda t: t / TPQ * 60 / r["bpm"]                       # noqa: E731
+    same = dict(abc=text, bars=0, was=round(sec(r["length"]), 1))
+    if same["was"] <= seconds * 1.03 + 0.5:                       # 이 정도는 Flash가 알아서 맞춘다
+        return same
+    head, body = re.match(r"(.*?^K:[^\n]*\n)(.*)", text, re.S | re.M).groups()
+    rows, secs, v = {}, {}, None
+    for l in map(str.strip, body.splitlines()):
+        m = re.match(r"([A-Za-z]):\s*(\S+)", l)
+        if m and m[1] == "V":
+            v = rows.setdefault(m[2], [])
+        elif m or re.search(r"\[[A-Za-z]:", l) or l and v is None and l[0] != "%":
+            return same                                           # 도중에 조나 박자가 바뀌는 악보는 건드리지 않는다
+        elif l.startswith("%"):
+            secs[max(map(len, rows.values()), default=0)] = l
+        elif l:
+            for b in l.rstrip("|").split("|"):
+                z = re.fullmatch(r"\s*Z(\d*)\s*", b)
+                v += ["Z1"] * int(z[1] or 1) if z else [b]
+    if "Vocal" not in rows or len(rows) != 2 or len({len(x) for x in rows.values()}) != 1:
+        return same
+    ins = next(k for k in rows if k != "Vocal")
+    bar, unit, total = r["bar"], int(4 * TPQ * Fraction(re.search(r"^L:\s*(\S+)", head, re.M)[1])), len(rows[ins])
+    heard = [sum(min(e, (i + 1) * bar) - max(s, i * bar) for s, e, _ in r["ins"] + r["vocal"] if s < (i + 1) * bar and e > i * bar) for i in range(total)]
+    named = {s // bar for s, _ in r["chords"]}                    # 화음 이름이 적힌 마디
+    skip = next((i for i, h in enumerate(heard) if (h >= bar / 2 if seconds < 20 else h or i in named)), 0)   # 빈 마디는 건너뛴다. 아주 짧은 곡은 선율이 나오는 마디부터
+    at = lambda t: next((c for s, c in reversed(r["chords"]) if s <= t), None)               # noqa: E731
+    K, _ = _sig(re.search(r"^K:(.*)$", head, re.M)[1])
+    letter, acc, minor = re.match(r"^K:\s*([A-G])([#b]?)\s*(m(?!aj|ix)|min)?", head[head.rindex("K:"):]).groups()
+    home = BASE[letter] + K.get(letter, 0)
+
+    def worth(n):                                                 # 끝 화음 앞에서 끊기 좋은 자리인지
+        c = chord(at((skip + n) * bar - 1) or "")
+        pull = {7: 1.5, 5: .8, 2: .8}.get((c[0] - home) % 12, 0) if c else 0
+        return pull + (1.5 if n % 4 == 0 else .7 if n % 2 == 0 else 0) - .6 * abs(seconds - sec(n * bar) - 2.2)
+    most = min(total - skip, int((seconds - min(1.2, seconds / 4)) / sec(bar)))
+    if most < 1:                                                  # 한 마디도 들어가지 않는다
+        return same
+    n = max((n for n in range(max(1, most - 3), most + 1) if n == most or seconds - sec(n * bar) <= 4.5), key=worth)
+    end = skip + n
+    held = max(1, -int(-((seconds - sec(n * bar)) / sec(bar) - .2) // 1))
+    last = next((k for s, _, k in reversed(r["ins"]) if skip * bar <= s < end * bar), 72)
+    k = home % 12 + 12 * round((last - home % 12) / 12)
+    o = (k - 60 - home) // 12
+    note = (letter if o <= 0 else letter.lower()) + ("," * -o if o < 0 else "'" * (o - 1)) + str(bar // unit)
+    tonic = f'"{letter}{acc}{"m" if minor else ""}"'
+    V, I = rows["Vocal"][skip:end], rows[ins][skip:end]
+    if not V[0].lstrip().startswith('"'):                         # 첫 화음이 없으면 Flash가 그 마디를 건너뛴다
+        c = at(skip * bar) or next((c for _, c in r["chords"]), None)
+        V[0] = (f'"{c}"' if c else "") + (f"z{bar // unit}" if V[0] == "Z1" else V[0])
+    I[-1] = re.sub(r"-\s*$", "", I[-1])                           # 다음 마디로 이어지던 음을 끊는다
+    V += [f"{tonic}z{bar // unit}"] * held
+    I += [note + "-"] * (held - 1) + [note]
+    names = {max(0, b - skip): s for b, s in sorted(secs.items()) if b < end}
+    names[n] = "% outro"
+    out, b = [], 0
+    while b < len(I):
+        e = min([b + 4, len(I)] + [x for x in names if x > b])
+        out += ([names[b]] if b in names else []) + ["V: Vocal", "|".join(V[b:e]) + "|", f"V: {ins}", "|".join(I[b:e]) + "|"]
+        b = e
+    return dict(same, abc=head + "\n".join(out) + "\n", bars=n)
+
+
 def tones(name):
     """'Dm/F' -> 화음의 음 이름표(베이스부터) [2.., ...]. 읽지 못하는 이름이면 []"""
     c = chord(name)

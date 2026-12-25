@@ -13,6 +13,16 @@ LOG.addHandler(logging.NullHandler())
 LIMIT = 1_000_000
 
 
+class _QuietReset(logging.Filter):
+    """Windows에서 브라우저가 스트림을 먼저 닫을 때 생기는 무해한 WinError 10054 기록을 숨긴다"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and isinstance(record.exc_info[1], ConnectionResetError):
+            return False
+        msg = record.getMessage()
+        return "WinError 10054" not in msg and "_call_connection_lost" not in msg
+
+
 def start(folder: Path, port: int) -> Path:
     """기록을 시작한다. 1MB를 넘은 기록은 '.old.log'로 한 번 넘긴다. 다른 포트로 켠 시험용 서버는 파일을 따로 쓴다"""
     f = Path(folder) / ("studio.log" if port == 7880 else f"studio_{port}.log")
@@ -35,6 +45,9 @@ def start(folder: Path, port: int) -> Path:
         LOG.addHandler(h)
     LOG.setLevel(logging.INFO)
     LOG.propagate = False
+    alo = logging.getLogger("asyncio")
+    if not any(isinstance(fl, _QuietReset) for fl in alo.filters):
+        alo.addFilter(_QuietReset())
     return f
 
 

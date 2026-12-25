@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -22,6 +23,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import keep
+import stems
 import words
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "voxdraft" / "scripts"
@@ -32,6 +34,7 @@ import voxdraft as V  # noqa: E402
 sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != SCRIPTS]
 
 ORIG, OLD, LISTEN, HISTORY, BACK = "가져온 파일", "이전", "listen", "history", "backings"
+NO_VOICE = "원곡에서 목소리를 뺀 반주"
 
 
 class AnalyzeRequest(BaseModel):
@@ -90,6 +93,10 @@ class NameRequest(BaseModel):
     name: str
 
 
+class RenameRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+
+
 class FromScoreRequest(BaseModel):
     ref: str
     title: str = ""
@@ -129,6 +136,9 @@ def make_router(
     make_song: Optional[Callable[..., Dict[str, Any]]] = None,
     gpu: Optional[ThreadPoolExecutor] = None,
     cancelled: Callable[[str], bool] = lambda job_id: False,
+    heard: Callable[[str], Optional[Callable[..., None]]] = lambda job_id: None,
+    cpu: Optional[ThreadPoolExecutor] = None,
+    is_busy: Callable[[str], bool] = lambda name: False,
 ) -> APIRouter:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -322,6 +332,9 @@ def make_router(
         return text
 
     # ---------- 반주 바꾸기 ----------
+    def poor(b: Dict[str, Any]) -> List[str]:
+        return [f"반주의 화음이 악보와 {b['match']}%만 비슷합니다. 들어 보고 어긋나면 다시 만들어 주세요"] if b.get("match", 100) < 70 else []
+
     def use_backing(d: Path, bid: str) -> None:
         """고른 반주로 바꾸고 미리듣기를 다시 만든다. 음표는 그대로 둔다"""
         m = meta(d)
@@ -333,7 +346,8 @@ def make_router(
         a.update(stem=str(d / d.name), wav=str(d / f"{d.name}_{a['bpm']}bpm.wav"))
         patient(lambda: V.straighten(a, [str(d / ORIG / b["file"])]))
         V._keep(str(fa), a)
-        put_meta(d, backing=bid, opts=b["opts"], source={**(m.get("source") or {}), "file": b["file"]})
+        rest = [w for w in m.get("warnings") or [] if not w.startswith(("반주의 화음이", "반주 설명에서"))]   # 앞에 쓰던 반주의 이야기는 지운다
+        put_meta(d, backing=bid, opts=b["opts"], source={**(m.get("source") or {}), "file": b["file"]}, warnings=rest + poor(b))
         for f in sorted(d.glob("*.draft.json")):
             stem = str(f)[: -len(".draft.json")]
             S, _ = V._open(stem)
@@ -357,9 +371,31 @@ def make_router(
         put_meta(d, backings=rows)
         return bid
 
+    def add_unvoiced(d: Path, f: Path) -> str:
+        """원곡에서 목소리만 뺀 반주를 더한다. 원곡과 시간이 똑같아 마디를 다시 맞추지 않고 원곡의 자리를 그대로 쓴다"""
+        m, fa = meta(d), d / f"{d.name}.analysis.json"
+        rows, src = list(m.get("backings") or []), m.get("source") or {}
+        old = next((x["id"] for x in rows if x["file"] == f.name), None)
+        if old:
+            return old
+        base = d / BACK / ("song.json" if src.get("song") else "orig.json") if rows else fa
+        if not base.exists():                              # 원곡의 자리를 적어 두기 전에 만든 작업: 화음을 듣고 다시 맞춘다
+            abc = d / ORIG / (src.get("score") or "-")
+            return add_backing(d, f, NO_VOICE, abc.read_text(encoding="utf-8-sig", errors="replace") if abc.is_file() else "")
+        a = V._near(str(base)) if base == fa else V._load(str(base))
+        (d / BACK).mkdir(exist_ok=True)
+        opts = next((x["opts"] for x in rows if x["id"] == "orig"), m.get("opts") or {"bpm": a["bpm"], "per": a["per"], "shift": 0})
+        if not rows and src.get("file"):
+            V._keep(str(d / BACK / "orig.json"), a)
+            rows.append({"id": "orig", "label": "원래 반주", "file": src["file"], "opts": opts})
+        bid = f"f{1 + max([int(x['id'][1:]) for x in rows if x['id'] != 'orig'] or [0])}"
+        V._keep(str(d / BACK / f"{bid}.json"), a)
+        put_meta(d, backings=[*rows, {"id": bid, "label": NO_VOICE, "file": f.name, "opts": opts}])
+        return bid
+
     # ---------- 작업 실행 ----------
     def run(kind: str, label: str, stage: str, fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
-        job = create_job(kind, label)
+        job = create_job(kind, label, uses=("vox",))
 
         def _run() -> None:
             update_job(job["id"], status="running", progress=0.3, stage=stage)
@@ -411,6 +447,28 @@ def make_router(
         except V.A.UserError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return describe(name)
+
+    @api.patch("/projects/{name}")
+    def rename_project(name: str, req: RenameRequest) -> Dict[str, Any]:
+        d = folder(name)
+        title = req.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="제목을 적어 주세요.")
+        put_meta(d, title=title)
+        return {"name": name, "title": title}
+
+    @api.delete("/projects/{name}")
+    def delete_project(name: str) -> Dict[str, Any]:
+        d = folder(name)
+        if is_busy(name):
+            raise HTTPException(status_code=409, detail="이 작업이 진행 중이라 지울 수 없습니다. 끝난 뒤에 다시 눌러 주세요.")
+        trash = root / f".trash_{uuid.uuid4().hex[:8]}"
+        try:
+            patient(lambda: os.replace(d, trash))
+        except V.A.UserError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        shutil.rmtree(trash, ignore_errors=True)
+        return {"deleted": True, "name": name}
 
     @api.post("/analyze")
     def analyze(req: AnalyzeRequest) -> Dict[str, Any]:
@@ -687,6 +745,8 @@ def make_router(
                 shutil.copy2(abc, f)
                 shutil.copy2(path, g)
                 text = V.tool_import(str(f), name=name, out_dir=str(d), lyrics=req.lyrics if V.L.parse(req.lyrics) else None, song=str(g))
+                (d / BACK).mkdir(exist_ok=True)
+                V._keep(str(d / BACK / "song.json"), V._near(str(d / f"{name}.analysis.json")))   # 반주를 바꾼 뒤에도 노래의 마디 자리를 알 수 있게
             except Exception:
                 if new:
                     shutil.rmtree(d, ignore_errors=True)
@@ -709,7 +769,7 @@ def make_router(
             raise HTTPException(status_code=400, detail="어떤 반주인지 설명을 적어 주세요.")
         en = words.english(cap)                             # 한국어 설명은 Flash가 엉뚱하게 읽는다
         lost = [f"반주 설명에서 영어로 바꾸지 못해 뺀 말: {', '.join(en['unknown'])}. 영어로 적으면 들어갑니다"] if en["changed"] and en["unknown"] else []
-        job = create_job("vox", f"반주 만들기: {req.name}", can_cancel=True)
+        job = create_job("vox", f"반주 만들기: {req.name}", can_cancel=True, uses=("gpu", "vox"), project=req.name)
 
         def write() -> tuple:
             src = (meta(d).get("source") or {}).get("score")
@@ -731,8 +791,8 @@ def make_router(
                 abc, sec = worker.submit(write).result(timeout=120)
                 f = d / ORIG / f"flash_{time.strftime('%Y%m%d_%H%M%S')}.flac"
                 r = make_song(f, lambda p, s: update_job(job["id"], progress=p * 0.92, stage=s), lambda: cancelled(job["id"]), caption=f"{en['text']}, instrumental, no vocals",
-                              plan_caption=f"{en['text'][:1500]}. {UNDER_VOCAL}", plan_caption_prompt=True,
-                              score=abc, duration=sec, seed=req.seed if req.seed is not None and req.seed >= 0 else None)
+                              plan_caption=f"{words.korean(en['text'], en['text'][:1500], lead=False)}. {UNDER_VOCAL}", plan_caption_prompt=True,
+                              score=abc, duration=sec, heard=heard(job["id"]), seed=req.seed if req.seed is not None and req.seed >= 0 else None)
                 f = Path(r["path"])                         # 형식이 바뀌어 저장될 수 있다
                 f.with_suffix(".abc").unlink(missing_ok=True)
                 update_job(job["id"], progress=0.94, stage="마디를 맞추는 중...")
@@ -741,8 +801,7 @@ def make_router(
                     n = sum(x["id"] != "orig" for x in meta(d).get("backings") or []) + 1
                     bid = add_backing(d, f, f"Flash 반주 {n}", abc, caption=cap, seed=r.get("seed"))
                     use_backing(d, bid)
-                    same = next(x["match"] for x in meta(d)["backings"] if x["id"] == bid)
-                    put_meta(d, caption=cap, warnings=lost + ([f"반주의 화음이 악보와 {same}%만 비슷합니다. 들어 보고 어긋나면 다시 만들어 주세요"] if same < 70 else []))
+                    put_meta(d, caption=cap, warnings=lost + poor(next(x for x in meta(d)["backings"] if x["id"] == bid)))
                     return describe(req.name)
 
                 update_job(job["id"], status="completed", progress=1.0, stage="완료", result=worker.submit(finish).result(timeout=600))
@@ -750,6 +809,40 @@ def make_router(
                 update_job(job["id"], status="failed", stage="실패", error=str(e) or "알 수 없는 오류")
 
         gpu.submit(_run)
+        return {"job_id": job["id"]}
+
+    @api.post("/backing/unvoiced")
+    def unvoiced_backing(req: NameRequest) -> Dict[str, Any]:
+        """이 작업의 원곡에서 목소리만 빼서 반주로 쓴다. CPU로 하며 Flash는 쓰지 않는다"""
+        d = folder(req.name)
+        m = meta(d)
+        src = m.get("source") or {}
+        orig = src.get("song") or next((x["file"] for x in m.get("backings") or [] if x["id"] == "orig"), src.get("file"))
+        path = d / ORIG / (orig or "-")
+        if not cpu or not path.is_file() or not (d / f"{req.name}.analysis.json").exists():
+            raise HTTPException(status_code=400, detail="이 작업에는 목소리를 뺄 원곡이 없습니다.")
+        job = create_job("vox", f"목소리 빼기: {req.name}", can_cancel=True, uses=("stem", "vox"), project=req.name)
+
+        def _run() -> None:
+            try:
+                if cancelled(job["id"]):
+                    raise stems.Cancelled()
+                update_job(job["id"], status="running", progress=0.01, stage="준비하는 중...")
+                got = stems.separate(path, lambda p, s: update_job(job["id"], progress=p * 0.9, stage=s), lambda: cancelled(job["id"]))
+                update_job(job["id"], progress=0.92, stage="반주를 바꾸는 중...")
+
+                def finish() -> Dict[str, Any]:
+                    f = d / ORIG / f"{Path(orig).stem}_목소리뺌.flac"  # type: ignore[arg-type]
+                    if not f.exists():
+                        stems.Mix(path, [s["name"] for s in got["stems"] if s["name"] != "vocals"]).save(f)
+                    use_backing(d, add_unvoiced(d, f))
+                    return describe(req.name)
+
+                update_job(job["id"], status="completed", progress=1.0, stage="완료", result=worker.submit(finish).result(timeout=600))
+            except Exception as e:  # noqa: BLE001
+                update_job(job["id"], status="failed", stage="실패", error="멈췄습니다." if isinstance(e, stems.Cancelled) else str(e) or "알 수 없는 오류")
+
+        cpu.submit(_run)
         return {"job_id": job["id"]}
 
     @api.post("/backing/use")
