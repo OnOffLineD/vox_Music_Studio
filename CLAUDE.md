@@ -4,7 +4,8 @@
 
 - `outputs`(ACE-Step으로 만든 곡)는 건드리지 않는다. 화면에서도 읽기만 한다. 새 곡은 `songs`에 저장한다.
 - 멜로디, 박자, 가사 계산은 `voxdraft/`가 맡는다. 사용법은 `voxdraft/SKILL.md`. 화면 코드에서 다시 계산하지 않는다.
-- 실행 파이썬은 `find_python.bat`이 고른다. 지금은 `.venv\Scripts\python.exe`(3.11)이고 `setup_pc.bat`이 만들었다. 필요한 패키지는 이미 있으므로 새로 설치하지 않는다.
+- 실행 파이썬은 `find_python.bat`과 앱의 `find_python`(`app/src/main.rs`)이 같은 순서로 고른다(하나를 고치면 둘 다 고친다). `python\cpython-3.11.*\python.exe`를 바로 쓰고 패키지만 `PYTHONPATH`로 `.venv\Lib\site-packages`에서 가져온다. `.venv\Scripts\python.exe`에는 만든 자리의 경로가 박혀 있어 폴더를 옮기면 켜지지 않으므로(`pyvenv.cfg`를 고쳐도 같다) `python`에 3.11이 없을 때만 쓴다. 필요한 패키지는 이미 있으므로 새로 설치하지 않는다.
+- 폴더를 옮겨도 켜져야 한다(2026-12-25). 저장하는 파일에 절대 경로만 적지 않는다. 옮긴 것을 시험할 때 원본이 있는 PC에서 `.venv\Scripts\python.exe`를 쓰면 원본의 파이썬을 빌려 켜지므로 시험이 되지 않는다. `tests/test_portable.py`가 확인한다. Flash의 `runtime`은 옮길 수 없어 `flash_setup.moved`(`installed.json`의 `exe`와 견줌)가 알리고 `install_flash.bat`이 `runtime`만 지우고 다시 만든다.
 - Windows에서는 재생 중인 파일을 옮기거나 지울 수 없다. `vox.py`의 `patient`, `keep.py`의 `free`(지우기 전에 확인), 화면의 `audioRelease`(`voxStop`과 곡 삭제가 부름)가 그 처리다.
 - VOX Factory의 `.vfp`는 비공개 형식이라 열거나 고치지 않는다. 사이트를 자동으로 누르는 기능도 만들지 않는다.
 - 고친 뒤에는 `run_tests.bat`(`STUDIO_NO_PAUSE=1`)을 돌린다. 임시 사본과 가짜 Flash만 쓰므로 언제 돌려도 된다. 시험도 `unittest`로만 쓴다(`pytest`, `httpx`는 없다).

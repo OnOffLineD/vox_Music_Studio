@@ -4,7 +4,7 @@ const flash = { on: false, s: {}, plans: [], picked: new Set(), asked: "" };
 const PLANS = 4; // 한 번에 받는 계획 수. 하나에 2초쯤 걸린다
 
 const flashSays = (s) =>
-  s.running ? (s.readiness === "ready" ? (s.busy ? "곡을 만드는 중" : "켜짐") : "켜는 중") : s.starting ? "켜는 중" : s.installed ? "꺼짐" : s.program ? "설치가 덜 끝남" : "설치 안 됨";
+  s.running ? (s.readiness === "ready" ? (s.busy ? "곡을 만드는 중" : "켜짐") : "켜는 중") : s.starting ? "켜는 중" : s.installed ? "꺼짐" : s.moved ? "다시 설치 필요" : s.program ? "설치가 덜 끝남" : "설치 안 됨";
 
 const flashPost = (path, body) => apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -19,7 +19,9 @@ async function flashRefresh() {
   $("flash-pill").dataset.is = flash.on ? "on" : s.running || s.starting ? "wait" : "off";
   $("flash-label").textContent = `Flash ${flashSays(s)}`;
   $("flash-state").textContent = !s.installed && !s.running
-    ? `${flashSays(s)}. install_flash.bat을 실행하면 설치됩니다. 설치는 그래픽 메모리를 쓰지 않습니다.`
+    ? s.moved
+      ? "설치한 뒤 폴더를 옮겨서 켤 수 없습니다. install_flash.bat을 한 번 실행하면 이 자리에 맞게 고칩니다. 옮긴 모델과 곡은 그대로 씁니다."
+      : `${flashSays(s)}. install_flash.bat을 실행하면 설치됩니다. 설치는 그래픽 메모리를 쓰지 않습니다.`
     : flash.on ? "켜져 있습니다. 쓰지 않을 때 끄면 그래픽 메모리가 돌아옵니다." : `${flashSays(s)}. 켜기 전에는 그래픽 메모리를 쓰지 않습니다.`;
   $("btn-flash-start").disabled = !s.installed || flash.on || s.starting;
   $("btn-flash-stop").disabled = !s.running;
@@ -30,7 +32,7 @@ async function flashEnsure() {
   await flashRefresh();
   if (flash.on) return true;
   if (!flash.s.installed) {
-    showToast("Flash가 아직 설치되지 않았습니다. install_flash.bat을 먼저 실행해 주세요.", "error", 7000);
+    showToast(flash.s.moved ? "폴더를 옮겨서 Flash를 켤 수 없습니다. install_flash.bat을 한 번 실행해 주세요." : "Flash가 아직 설치되지 않았습니다. install_flash.bat을 먼저 실행해 주세요.", "error", 7000);
     return false;
   }
   if (!confirm("Flash를 켤까요?\n그래픽 메모리를 8GB 이상 쓰고, 켜지는 데 몇 분 걸릴 수 있습니다.\n다른 프로그램이 그래픽 메모리를 쓰고 있으면 취소해 주세요.")) return false;

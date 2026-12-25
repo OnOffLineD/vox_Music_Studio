@@ -14,6 +14,8 @@ set "UV_CACHE_DIR=%~dp0cache\uv"
 set "UV_PYTHON_INSTALL_DIR=%~dp0python"
 set "UV_INSTALL_DIR=%~dp0tools"
 set "UV_NO_MODIFY_PATH=1"
+rem Always keep Python inside this folder, even if the PC has its own 3.11. Otherwise the folder cannot be moved.
+set "UV_PYTHON_PREFERENCE=only-managed"
 set "UV=%~dp0tools\uv.exe"
 if exist "%UV%" goto have_uv
 

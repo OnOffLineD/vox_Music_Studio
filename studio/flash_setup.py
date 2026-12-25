@@ -82,9 +82,18 @@ def has_models() -> bool:
     return all(any(p.stat().st_size > 1_000_000 for p in MODELS.glob(d + "/*.safetensors")) for d in ("lm*", "dit*", "decoder*"))
 
 
+def moved() -> bool:
+    """설치한 뒤 폴더를 옮겼는지. 실행 환경(runtime)에 설치한 자리의 경로가 들어 있어 옮기면 켜지지 않는다"""
+    try:
+        was = json.loads((HOME / "installed.json").read_text(encoding="utf-8")).get("exe")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(was) and find_exe() not in (None, Path(was))
+
+
 def ready() -> bool:
-    """설치가 끝까지 되었는지. 끝났을 때만 installed.json을 쓴다"""
-    return find_exe() is not None and (HOME / "installed.json").is_file() and has_models()
+    """설치가 끝까지 되었고 지금 자리에서 쓸 수 있는지. 끝났을 때만 installed.json을 쓴다"""
+    return find_exe() is not None and (HOME / "installed.json").is_file() and has_models() and not moved()
 
 
 def say(text: str = "") -> None:
@@ -137,6 +146,8 @@ def main() -> int:
         say("이전 프로그램은 acemusic.previous.exe로 남습니다.")
     elif ready():
         say("\n이미 설치되어 있습니다. 다시 확인하며 빠진 것만 받습니다.")
+    if moved():
+        say("\n설치한 뒤 폴더를 옮겼습니다. 옮긴 모델과 곡은 그대로 쓰고, 실행 환경만 지우고 이 자리에 맞게 다시 만듭니다.")
     elif free < NEED_GB:
         say(f"\n주의: 남은 공간이 {NEED_GB}GB보다 적습니다. 중간에 멈출 수 있습니다.")
     if "--yes" not in sys.argv:
@@ -170,6 +181,13 @@ def main() -> int:
         if not exe:
             return stop("설치는 끝났는데 acemusic 프로그램을 찾지 못했습니다. 이 창의 글을 Claude에게 보내 주세요.")
     say(f"프로그램: {exe}")
+
+    old = HOME / "runtime"
+    if moved() and old.is_dir():                           # 남겨 두면 다 된 것으로 보고 건너뛸 수 있다
+        say("\n옮기기 전의 실행 환경을 지우는 중...")
+        shutil.rmtree(f"\\\\?\\{old}" if os.name == "nt" else old, ignore_errors=True)   # 260자가 넘는 경로가 들어 있다
+        if old.exists():
+            return stop(f"옮기기 전의 실행 환경을 지우지 못했습니다. 이 폴더를 직접 지운 뒤 다시 해 주세요: {old}")
 
     run("이 PC에 맞는 설정 확인", [str(exe), "hardware"])
     if not run("2/3 실행 환경 준비", [str(exe), "setup", "--models", str(MODELS)]):

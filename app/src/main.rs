@@ -147,12 +147,11 @@ fn bring_up(app: &AppHandle, st: &Studio) -> bool {
         fail(app, &format!("다른 프로그램이 {}번 포트를 쓰고 있어 스튜디오를 켤 수 없습니다.\n그 프로그램을 끄고 다시 켜 주세요.", st.port), String::new(), false);
         return false;
     }
-    let python = root.join(".venv").join("Scripts").join("python.exe");
-    if !python.is_file() {
+    let Some((python, packages)) = find_python(root) else {
         fail(app, "이 PC에는 아직 파이썬이 준비되지 않았습니다.\n약 300MB를 이 폴더에 받습니다.", String::new(), true);
         return false;
-    }
-    let mut child = match launch(root, &python, st.port) {
+    };
+    let mut child = match launch(root, &python, packages.as_deref(), st.port) {
         Ok(c) => c,
         Err(e) => {
             fail(app, "스튜디오를 켜지 못했습니다.", e.to_string(), true);
@@ -176,7 +175,8 @@ fn bring_up(app: &AppHandle, st: &Studio) -> bool {
     if !up {
         stop(&mut child, Duration::from_secs(1));
         let why = tail(root, st.port);
-        fail(app, "스튜디오를 켜지 못했습니다.", why.clone(), why.contains("ModuleNotFoundError"));
+        let broken = ["ModuleNotFoundError", "ImportError", "No Python at", "uv trampoline"].iter().any(|k| why.contains(k)); // 파이썬을 다시 준비하면 되는 것
+        fail(app, "스튜디오를 켜지 못했습니다.", why, broken);
         return false;
     }
     *st.server.lock().unwrap() = Some(child);
@@ -192,7 +192,19 @@ fn log_name(port: u16, old: bool) -> String {
     }
 }
 
-fn launch(root: &Path, python: &Path, port: u16) -> std::io::Result<Child> {
+/// 켤 파이썬과 패키지 폴더. find_python.bat과 같은 순서로 찾는다.
+/// `.venv`의 python.exe에는 만든 자리의 경로가 박혀 있어 폴더를 옮기면 켜지지 않는다. 그래서 `python` 폴더의 것을 바로 쓰고 `.venv`에서는 패키지만 가져온다
+fn find_python(root: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let packages = root.join(".venv").join("Lib").join("site-packages");
+    let own = fs::read_dir(root.join("python")).into_iter().flatten().flatten();
+    let own = own.filter(|d| d.file_name().to_string_lossy().starts_with("cpython-3.11.")).map(|d| d.path().join("python.exe")).find(|p| p.is_file());
+    match own {
+        Some(python) if packages.join("fastapi").is_dir() => Some((python, Some(packages))),
+        _ => Some(root.join(".venv").join("Scripts").join("python.exe")).filter(|p| p.is_file()).map(|p| (p, None)),
+    }
+}
+
+fn launch(root: &Path, python: &Path, packages: Option<&Path>, port: u16) -> std::io::Result<Child> {
     let logs = root.join("logs");
     fs::create_dir_all(&logs)?;
     let log = logs.join(log_name(port, false));
@@ -200,8 +212,11 @@ fn launch(root: &Path, python: &Path, port: u16) -> std::io::Result<Child> {
         let _ = fs::rename(&log, logs.join(log_name(port, true)));
     }
     let out = File::create(log)?;
-    Command::new(python)
-        .arg(root.join("studio").join("server.py"))
+    let mut cmd = Command::new(python);
+    if let Some(p) = packages {
+        cmd.env("PYTHONPATH", p).env("PYTHONNOUSERSITE", "1").env_remove("PYTHONHOME");
+    }
+    cmd.arg(root.join("studio").join("server.py"))
         .current_dir(root)
         .envs([("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8"), ("STUDIO_APP", "1"), ("STUDIO_PORT", &port.to_string())])
         .stdin(Stdio::piped()) // 이 통로가 끊기면 서버가 스스로 끝난다

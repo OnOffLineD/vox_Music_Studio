@@ -135,15 +135,30 @@ AI_Music_Studio/
 ├── logs/                  작업과 오류 기록
 ├── ace_music/             Flash 프로그램, 모델, 원본 작업 파일
 ├── outputs/               ACE-Step으로 만든 이전 곡. 화면에서 읽기 전용(`이전 곡`)
-├── .venv/, python/, tools/, cache/   setup_pc.bat이 만든 파이썬 환경. 지우면 시작할 때 다시 만든다
+├── python/, .venv/        파이썬과 패키지. 함께 옮기면 다른 PC에서도 바로 켜진다. 지우면 시작할 때 다시 받는다
+├── tools/, cache/         setup_pc.bat이 쓰는 도구와 받아 둔 파일. 지워도 된다
 └── 보관_*/               정리하기 전 파일의 사본. 이 PC에만 있다
 ```
 
 - Flash는 곡마다 `ace_music/songs/versions/<ID>`에 작업 파일을 따로 남깁니다(30초에 약 20MB). `songs/library.json`의 `flash_id`가 그 ID입니다. `내 곡`에서 곡을 지워도 이 파일은 남습니다. 곡을 만드는 도중에 창을 닫으면 만들다 만 조각도 여기에 남습니다.
 - `vox_projects/<곡>/`의 `이전`에는 박자를 다시 잡기 전 초안이, `history`에는 되돌리기 기록(최근 40번)이 있습니다.
 
-## 다른 PC에서 쓰기
+## 다른 PC나 다른 폴더로 옮기기
 
-`studio`, `voxdraft`, `vox_projects`, `songs`와 바깥의 `.bat`, `requirements.txt`, `AI Music Studio.exe`를 복사해 앱이나 `start_studio.bat`을 엽니다. 파이썬이 없으면 물어본 뒤 약 300MB를 이 폴더에 받습니다. `보컬 얹기`는 그래픽카드 없이도 됩니다. Flash는 그 PC에서 `install_flash.bat`으로 다시 설치하며 그래픽 메모리 8GB 이상이 필요합니다. `ace_music`, `.venv`, `python`, `tools`, `cache`는 옮겨도 다른 PC에서 쓸 수 없습니다.
+스튜디오를 닫고 폴더를 통째로 옮기면 됩니다. 파이썬이 폴더 안에 있어, 드라이브 글자나 폴더 이름이 바뀌어도 새로 받지 않고 바로 켜집니다. 옮긴 곳에 파이썬이 없어도 되고, 인터넷이 없어도 됩니다.
+
+| 폴더 | 옮길 때 |
+|---|---|
+| `studio`, `voxdraft`, `python`, `.venv`, 바깥의 파일 | 꼭 옮깁니다. 바깥의 파일에는 `AI Music Studio.exe`와 `단어장.txt`(내가 넣은 말이 있을 때)가 있습니다 |
+| `songs`, `vox_projects`, `outputs`, `uploads` | 내 곡과 작업입니다 |
+| `stem_tool`, `stems` | 옮기면 스템 분리 도구를 다시 받지 않고, 나눈 소리도 바로 열립니다 |
+| `ace_music` | `models`와 `songs` 폴더만 옮깁니다. 아래를 보세요 |
+| `app/target`, `cache`, `tools`, `logs`, `보관_*` | 빼도 됩니다 |
+
+- `python`이나 `.venv`를 빼고 옮겼으면 처음 켤 때 물어본 뒤 약 300MB를 이 폴더에 받습니다.
+- Flash는 옮긴 곳에서 `install_flash.bat`을 한 번 실행해야 합니다. 실행 환경에 설치한 자리의 경로가 들어 있기 때문입니다. `ace_music/models`를 옮겨 두면 받아 둔 모델을 다시 쓰고, `ace_music/songs`를 옮겨 두면 예전 곡에서도 **여기부터 새로**를 쓸 수 있습니다. `ace_music`을 통째로 옮겼으면 화면에 `다시 설치 필요`로 나옵니다.
+- Flash에는 그래픽 메모리 8GB 이상이 필요합니다. `보컬 얹기`와 스템 분리는 그래픽카드 없이도 됩니다.
+- `m4a`와 `aac` 파일을 올리려면 그 PC에 ffmpeg가 있어야 합니다. `wav`, `mp3`, `flac`, `ogg`는 그냥 됩니다.
+- 앱 창이 열리지 않으면 `start_studio.bat`으로 켜세요. 앱 창은 Windows에 든 WebView2를 씁니다.
 
 시험판(`start_vox_test.bat`)을 쓰던 PC에서 이 버전으로 올리면 실행 파일이 `start_studio.bat`으로, 주소가 7881에서 7880으로 바뀝니다. 새 곡은 `songs`에 저장되고, 그 PC의 `outputs`에 있던 곡은 `이전 곡`으로 읽기만 합니다. `vox_projects`와 `ace_music`은 그대로 씁니다.

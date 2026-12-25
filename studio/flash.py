@@ -162,7 +162,7 @@ class Flash:
             if time.time() - self._seen[0] < 2:
                 return self._seen[1]
             exe = setup.find_exe()
-            out: Dict[str, Any] = {"installed": setup.ready(), "program": bool(exe), "running": False, "readiness": "off", "busy": False, "starting": self.starting}
+            out: Dict[str, Any] = {"installed": setup.ready(), "program": bool(exe), "moved": setup.moved(), "running": False, "readiness": "off", "busy": False, "starting": self.starting}
             port = self.find()
             if port:
                 try:
@@ -186,6 +186,8 @@ class Flash:
         exe = setup.find_exe()
         if not exe:
             raise FlashError("Flash가 설치되어 있지 않습니다. install_flash.bat을 먼저 실행해 주세요.")
+        if not s["running"] and setup.moved():
+            raise FlashError("폴더를 옮겨서 Flash를 켤 수 없습니다. install_flash.bat을 한 번 실행하면 이 자리에 맞게 고칩니다.")
         self.starting = True
         try:
             if s["running"]:
