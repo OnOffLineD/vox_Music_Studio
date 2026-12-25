@@ -4,9 +4,50 @@ ACE Music V1 Flash로 곡과 악보를 만들고, 가사를 얹어 VOX Factory�
 
 ## 시작하기
 
-1. `AI Music Studio.exe`를 두 번 누릅니다. 앱 창이 열리고 몇 초 뒤 화면이 나옵니다. 이 파일이 없으면 `build_app.bat`으로 만들거나, `start_studio.bat`을 눌러 브라우저(`http://127.0.0.1:7880`)로 씁니다.
+1. `AI Music Studio.exe`를 두 번 누릅니다. 앱 창이 열리고 몇 초 뒤 화면이 나옵니다. 이 파일이 없으면 `update_studio.bat`으로 받거나, `start_studio.bat`을 눌러 브라우저(`http://127.0.0.1:7880`)로 씁니다.
 2. 오른쪽 위의 **Flash 꺼짐**을 누르고 **켜기**를 누릅니다. 이때부터 그래픽 메모리를 씁니다. 저절로 켜지지 않으며, 꺼진 상태에서 곡을 만들려고 하면 먼저 물어봅니다.
 3. 다 쓴 뒤에는 같은 곳에서 **끄기**를 누릅니다. 앱 창이나 `start_studio.bat`의 검은 창을 닫아도 몇 초 안에 함께 꺼지고 그래픽 메모리가 돌아옵니다. 만들던 곡이 있으면 거기서 멈춥니다. 앱은 닫기 전에 물어봅니다. 브라우저 탭만 닫으면 Flash는 켜져 있습니다. 창을 닫아도 Flash를 남겨 두고 싶으면 `STUDIO_KEEP_FLASH=1`을 설정하고 켭니다.
+
+## 무엇을 누르나
+
+| 파일 | 하는 일 | 언제 |
+|---|---|---|
+| `AI Music Studio.exe` | 스튜디오를 앱 창으로 엽니다 | 평소에 |
+| `start_studio.bat` | 스튜디오를 브라우저로 엽니다. 파이썬이 없으면 물어본 뒤 받습니다 | 앱이 없거나 열리지 않을 때, 새 PC에서 처음 |
+| `update_studio.bat` | GitHub의 새 버전을 받습니다. 앱이 없으면 앱도 받습니다 | 새 버전이 나왔을 때 |
+| `install_flash.bat` | Flash를 설치하거나 업데이트합니다 | 처음 한 번, 폴더를 옮긴 뒤, Flash의 새 버전이 나왔을 때 |
+| `build_app.bat` | `app` 폴더의 코드로 `AI Music Studio.exe`를 만듭니다 | 앱 창을 고쳤을 때(개발) |
+| `publish_app.bat` | 앱을 만들어 다른 PC가 받을 수 있게 GitHub에 올립니다 | 앱 창을 고쳐 커밋한 뒤(개발) |
+| `run_tests.bat` | 고친 뒤 이상이 없는지 시험합니다 | 코드를 고쳤을 때(개발) |
+
+`find_python.bat`과 `setup_pc.bat`은 위의 파일들이 부르는 것이라 직접 누를 일이 없습니다.
+
+## 새 PC에 처음 놓기
+
+1. [ZIP 파일](https://github.com/OnOffLineD/vox_Music_Studio/archive/refs/heads/main.zip)을 받아 원하는 곳에 풉니다. Git을 쓰면 `git clone https://github.com/OnOffLineD/vox_Music_Studio.git`으로 받아도 됩니다. 로그인은 필요 없습니다.
+2. `start_studio.bat`을 누르고 `Y`를 누릅니다. 파이썬과 패키지 약 300MB를 이 폴더에 받은 뒤 켜집니다.
+3. 스튜디오를 닫고 `update_studio.bat`을 한 번 누르면 `AI Music Studio.exe`도 받습니다.
+4. 곡을 만들려면 `install_flash.bat`으로 Flash를 설치합니다.
+
+쓰던 폴더를 곡까지 그대로 가져가려면 아래 [다른 PC나 다른 폴더로 옮기기](#다른-pc나-다른-폴더로-옮기기)를 보세요.
+
+## 업데이트
+
+GitHub의 `main`에 새 버전이 올라오면 두 가지 방법으로 받습니다.
+
+- **화면에서:** 위쪽에 **새 버전** 단추가 나옵니다. 누르면 바뀐 것을 보여 주고, **받기**를 누른 뒤 스튜디오를 닫았다 다시 켜면 적용됩니다. 켤 때와 그 뒤 한 시간마다 찾습니다. 하던 작업이 있으면 끝난 뒤에 받습니다.
+- **`update_studio.bat`으로:** 스튜디오를 닫고 누릅니다. 바뀐 것을 보여 주고 물어본 뒤 받습니다. 쓰는 패키지가 바뀌었으면 이어서 다시 준비합니다.
+
+알아 둘 것:
+
+- 곡, 보컬 작업, 올린 파일, 단어장, Flash는 건드리지 않습니다. Flash의 업데이트는 `install_flash.bat`으로 따로 합니다.
+- 폴더를 복사했거나 ZIP으로 받은 곳에서는 달라진 파일만 받습니다. 그 파일을 직접 고쳤다면 새것으로 바뀌고, 바꾸기 전 파일은 `보관_업데이트`에 최근 5번까지 남습니다.
+- `git clone`으로 받은 곳에서는 직접 고친 파일이 새 버전과 겹치거나 따로 커밋한 것이 있으면 아무것도 바꾸지 않고 알려 줍니다.
+- 새 버전에서 없어진 파일은 복사한 폴더에 그대로 남습니다. 남아 있어도 쓰지 않습니다.
+- 찾을 때 GitHub에 물어보기만 하고, 곡이나 설정은 보내지 않습니다. 찾지 않게 하려면 `STUDIO_NO_UPDATE=1`을 설정하고 켭니다.
+- 업데이트 기능이 없던 버전(2026-12-25 전)을 쓰던 폴더는 한 번만 직접 바꿔야 합니다. 스튜디오를 닫고 위의 ZIP 파일을 풀어 그 폴더에 덮어쓴 뒤 `update_studio.bat`을 누르세요. 곡과 작업은 ZIP에 없으므로 그대로 남습니다.
+
+새 버전을 내놓는 쪽에서는 `main`에 푸시하면 됩니다. `app` 폴더를 고쳤을 때만 커밋한 뒤 `publish_app.bat`도 누릅니다.
 
 ## 앱 창
 
@@ -111,6 +152,8 @@ VOX Factory에서 손본 뒤 다시 여기서 고치려면 MIDI로 추출해 `�
 
 `app` 폴더를 고쳤을 때만 `build_app.bat`을 누릅니다. 앱을 먼저 닫아야 합니다. [Rust](https://rustup.rs)와 Visual Studio의 C++ 도구가 필요하고, 처음에는 몇 분 걸립니다. `studio`와 `voxdraft`를 고친 것은 앱을 다시 만들지 않아도 껐다 켜면 적용됩니다.
 
+다른 PC에서도 새 앱을 받게 하려면 `app`을 고친 것을 커밋하고 `publish_app.bat`을 누릅니다. 앱을 만들어 GitHub의 `app-exe` 브랜치에 올립니다. `main`에는 실행 파일을 넣지 않습니다.
+
 ## 고친 뒤 확인하기
 
 `run_tests.bat`을 누르면 약 2분 동안 시험합니다. 임시 폴더와 가짜 Flash로만 돌기 때문에 그래픽 메모리를 쓰지 않고, 만든 곡과 작업도 건드리지 않습니다. 마지막에 `OK`가 나오면 통과입니다.
@@ -120,8 +163,9 @@ VOX Factory에서 손본 뒤 다시 여기서 고치려면 MIDI로 추출해 `�
 ```
 AI_Music_Studio/
 ├── start_studio.bat       브라우저로 실행
-├── AI Music Studio.exe    앱. build_app.bat이 app/으로 만든다
-├── build_app.bat, app/    앱 창 만들기(Rust)
+├── update_studio.bat      새 버전 받기
+├── AI Music Studio.exe    앱. update_studio.bat이 받거나 build_app.bat이 app/으로 만든다
+├── build_app.bat, publish_app.bat, app/   앱 창 만들기(Rust)와 올리기
 ├── install_flash.bat      Flash 설치, 업데이트
 ├── find_python.bat, setup_pc.bat, requirements.txt   파이썬 찾기, 없으면 준비
 ├── run_tests.bat, tests/  고친 뒤 확인하는 시험
@@ -137,7 +181,7 @@ AI_Music_Studio/
 ├── outputs/               ACE-Step으로 만든 이전 곡. 화면에서 읽기 전용(`이전 곡`)
 ├── python/, .venv/        파이썬과 패키지. 함께 옮기면 다른 PC에서도 바로 켜진다. 지우면 시작할 때 다시 받는다
 ├── tools/, cache/         setup_pc.bat이 쓰는 도구와 받아 둔 파일. 지워도 된다
-└── 보관_*/               정리하기 전 파일의 사본. 이 PC에만 있다
+└── 보관_*/               정리하거나 업데이트하기 전 파일의 사본. 이 PC에만 있다
 ```
 
 - Flash는 곡마다 `ace_music/songs/versions/<ID>`에 작업 파일을 따로 남깁니다(30초에 약 20MB). `songs/library.json`의 `flash_id`가 그 ID입니다. `내 곡`에서 곡을 지워도 이 파일은 남습니다. 곡을 만드는 도중에 창을 닫으면 만들다 만 조각도 여기에 남습니다.

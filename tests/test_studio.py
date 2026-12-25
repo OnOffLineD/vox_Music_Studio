@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -131,8 +132,8 @@ class Studio(unittest.TestCase):
         cls.fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeFlash)
         threading.Thread(target=cls.fake.serve_forever, daemon=True).start()
 
-        os.environ.update(STUDIO_KEEP_FLASH="1", STUDIO_PORT="1")
-        for m in ("keep", "log", "words", "library", "flash", "flash_setup", "stems", "vox", "server"):   # 다른 시험이 읽어 둔 것 말고 사본을 쓴다
+        os.environ.update(STUDIO_KEEP_FLASH="1", STUDIO_PORT="1", STUDIO_NO_UPDATE="1")
+        for m in ("keep", "log", "words", "library", "flash", "flash_setup", "stems", "update", "vox", "server"):   # 다른 시험이 읽어 둔 것 말고 사본을 쓴다
             sys.modules.pop(m, None)
         sys.path.insert(0, str(box / "studio"))
         import flash
@@ -890,6 +891,19 @@ class Studio(unittest.TestCase):
         self.assertTrue(d["deleted"])
         self.assertFalse((self.box / "vox_projects" / p["name"]).exists())
         self.assertEqual(self.call(f"/api/vox/projects/{name}")["code"], 404)
+
+    def test_update_waits_for_jobs_and_tells_why(self):
+        srv = self.server
+        self.assertEqual(self.call("/api/update"), {"new": False})   # STUDIO_NO_UPDATE=1이면 GitHub에 묻지 않는다
+        with mock.patch.dict(srv.jobs, clear=True):                  # 다른 시험이 남긴 작업은 보지 않는다
+            job = srv._create_job("test", "하는 중")["id"]
+            with mock.patch.object(srv.update, "apply", side_effect=AssertionError):
+                r = self.call("/api/update", {})
+            self.assertEqual((r["code"], "끝난 뒤" in r["detail"]), (409, True))
+            srv._update_job(job, status="completed")
+            with mock.patch.object(srv.update, "apply", side_effect=srv.update.UpdateError("겹칩니다")):
+                r = self.call("/api/update", {})
+            self.assertEqual((r["code"], r["detail"]), (409, "겹칩니다"))
 
     def test_static_cache_busting(self):
         import re as _re

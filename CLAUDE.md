@@ -17,13 +17,24 @@
 ## 앱 창 (2026-12-25)
 
 - `app/`은 Tauri 2(Rust) 창이다. 서버를 켜고, 화면을 보여 주고, 닫을 때 끄는 일만 한다. 화면과 계산은 `studio/`와 `voxdraft/`에 두고 Rust로 옮기지 않는다(맞춰 둔 수치가 달라지고, 무거운 계산은 이미 numpy와 scipy가 한다). `start_studio.bat`도 그대로 쓸 수 있게 둔다.
-- `build_app.bat`이 `AI Music Studio.exe`(3.3MB)를 저장소 맨 위에 만든다. 실행 파일은 저장소에 넣지 않고 `app/Cargo.lock`은 넣는다. `app/`을 고쳤을 때만 다시 만든다.
+- `build_app.bat`이 `AI Music Studio.exe`(3.3MB)를 저장소 맨 위에 만든다. 실행 파일은 `main`에 넣지 않고(다른 PC가 받을 것만 `app-exe` 브랜치에 둔다. 아래 「업데이트」) `app/Cargo.lock`은 넣는다. `app/`을 고쳤을 때만 다시 만든다.
 - 앱은 서버를 `STUDIO_APP=1`로 켜고 stdin 통로를 쥔다. 통로가 끊기면 `server.py`의 `_end_with_app`이 스스로 끝낸다. 앱이 강제로 꺼져도 서버와 Flash가 남지 않는다. 서버를 강제로 끝내는 것은 8초 안에 끝나지 않을 때뿐이다.
 - 서버가 이미 켜져 있으면(검은 창) 그것을 보여 주고, 닫을 때 끄지 않는다.
 - 진행률과 끝난 알림은 `jobs.js`의 `jobsTitle`이 창 제목에 적은 `42% 이름 · AI Music Studio`를 앱의 `titled`가 읽어 작업 표시줄에 그린다. 제목의 꼴을 바꾸면 둘 다 고친다.
 - 스튜디오 화면에는 Tauri 명령을 열어 주지 않았다. 명령은 켜지는 화면(`app/ui/index.html`)만 쓴다. 다른 주소는 기본 브라우저로 연다.
 - 시험용 앱은 다른 `STUDIO_PORT`로 켠다. 창, 저장된 설정, 적던 내용이 따로 나뉜다. `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`을 주면 화면을 들여다볼 수 있다. 스크립트의 `click()`으로 두 번 받으면 브라우저가 허락을 묻고 멈추므로 진짜 마우스 입력으로 시험한다.
 - 확인한 것(이 PC, 가짜 Flash): 화면까지 2.4~2.8초, 닫는 데 0.8초. 만드는 중에 닫기(예, 아니요), 닫는 중과 켜지는 중에 다시 열거나 닫기, 앱이나 서버가 갑자기 꺼짐, 포트가 쓰이는 중, 파이썬 없음, 폴더 밖, 받기, 바깥 링크. 진짜 폴더(77곡)는 3.3초였다. 진짜 Flash를 켠 채로는 아직 확인하지 않았다.
+
+## 업데이트 (2026-12-25)
+
+- 저장소는 공개다. 메일 주소, 비밀키, PC의 사용자 이름, 곡과 가사를 커밋하지 않는다. 이 저장소의 커밋 메일은 GitHub의 가림 주소(`git config user.email`, 이 폴더에만 설정)다. 다른 PC에서 새로 받았으면 커밋하기 전에 같은 설정을 한다.
+- `main`에 푸시하면 다른 PC가 받는다. 그러니 `run_tests.bat`이 통과한 것만 `main`에 올린다. 커밋 제목이 화면의 바뀐 것 목록에 그대로 나온다.
+- 찾고 받는 일은 `studio/update.py`가 한다(`update_studio.bat`과 화면의 `web/update.js`가 부름). `.git`이 있으면 `fetch`와 `merge --ff-only`, 없으면 파일마다 Git의 SHA-1을 견주어 달라진 것만 바꾼다. 패키지가 깨져도 돌아야 하므로 기본 파이썬만 쓴다. 토큰은 쓰지 않는다.
+- 앱은 `app-exe` 브랜치에 `AI Music Studio.exe`와 `app.json`만 커밋 하나로 둔다(`publish_app.bat` → `app/publish.py`가 덮어씀). `app.json`의 `source`(그 앱을 만든 `app/`의 트리)가 받을 코드의 `app/`과 같을 때만 받는다. 그래서 `app/`을 고쳐 커밋하면 `publish_app.bat`을 돌릴 때까지 새 앱은 나가지 않는다.
+- `build_app.bat`의 `--remap-path-prefix`는 실행 파일에 이 PC의 사용자 이름이 든 경로가 들어가지 않게 한다. 빼지 않는다. `publish.py`도 올리기 전에 확인한다.
+- `requirements.txt`가 바뀌면 켜진 채로는 바꿀 수 없어 `update_studio.bat`이 닫힌 뒤에 `setup_pc.bat`을 부른다(`packages`).
+- `.bat`은 `.gitattributes`로 늘 CRLF다. LF면 cmd가 잘못 읽는다.
+- 시험용 서버는 `STUDIO_NO_UPDATE=1`도 주면 GitHub에 묻지 않는다. `tests/test_update.py`는 가짜 GitHub와 임시 저장소를 쓴다.
 
 ## 스템 분리와 미리 듣기 (2026-12-23)
 

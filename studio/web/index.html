@@ -53,6 +53,7 @@
       <button type="button" class="btn btn-ghost btn-sm" id="title-cancel">취소</button>
     </form>
     <div class="top-acts">
+      <button type="button" class="act fresh hidden" id="btn-update" title="GitHub에 새 버전이 있습니다"><svg class="ico"><use href="#i-save"/></svg><span id="update-label">새 버전</span></button>
       <button type="button" class="act open-dict" id="btn-dict-top" title="단어장을 열어 한국어를 어떤 영어로 보낼지 보고 추가합니다"><svg class="ico"><use href="#i-book"/></svg>단어장</button>
       <button type="button" class="flash" id="flash-pill" data-is="off" title="누르면 Flash 설정이 열립니다"><i></i><span id="flash-label">Flash 확인 중</span></button>
     </div>
@@ -381,6 +382,19 @@
   </div>
 </div>
 
+<!-- 새 버전 -->
+<div class="modal-backdrop hidden" id="update-modal">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div class="modal-header"><h2 id="update-title">새 버전</h2><button type="button" class="round" id="btn-close-update" aria-label="닫기"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <p id="update-text"></p>
+      <ul class="update-list" id="update-list"></ul>
+      <p class="hint" id="update-hint">곡, 보컬 작업, 단어장, Flash는 그대로 둡니다. 받은 뒤 스튜디오를 닫았다 다시 켜면 적용됩니다.</p>
+      <button type="button" class="btn btn-primary" id="btn-update-go">받기</button>
+    </div>
+  </div>
+</div>
+
 <!-- 단어장 -->
 <div class="modal-backdrop hidden" id="dict-modal">
   <div class="modal-card dict-card" role="dialog" aria-modal="true" aria-labelledby="dict-title">
@@ -411,6 +425,7 @@
 <script src="/static/jobs.js?v=20"></script>
 <script src="/static/flash.js?v=23"></script>
 <script src="/static/words.js?v=21"></script>
+<script src="/static/update.js?v=1"></script>
 <script src="/static/live.js?v=20"></script>
 <script src="/static/stems.js?v=23"></script>
 <script src="/static/vox.js?v=23"></script>

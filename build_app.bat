@@ -8,7 +8,8 @@ if errorlevel 1 (
   echo [ERROR] Rust is not installed. See https://rustup.rs
   goto failed
 )
-cargo build --release --locked --manifest-path "%~dp0app\Cargo.toml"
+rem Without the remap the exe would carry this PC's user name in the paths of its source files.
+cargo build --release --locked --manifest-path "%~dp0app\Cargo.toml" --config "build.rustflags=['--remap-path-prefix=%USERPROFILE%=~']"
 if errorlevel 1 goto failed
 copy /y "%~dp0app\target\release\ai-music-studio.exe" "%~dp0AI Music Studio.exe" >nul
 if errorlevel 1 (

@@ -261,6 +261,8 @@ body:not([data-mode="list"]) :is(.find, #btn-fav-filter, .songs), body:not([data
 .dict-word .dict-drop { padding: 5px 9px 5px 2px; color: var(--soft); font-size: 12px; }
 .dict-foot { flex-wrap: wrap; align-items: center; }
 .dict-foot .hint { flex: 1 1 260px; }
+.act.fresh { color: var(--t); font-weight: 700; }
+.update-list { margin: 0; padding-left: 20px; max-height: 260px; overflow: auto; }
 .flash-orphans { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .drop-overlay { position: fixed; inset: 14px; z-index: 40; display: grid; place-content: center; gap: 6px; text-align: center; background: rgb(255 255 255 / .92); border: 3px dashed var(--t); border-radius: 12px; color: var(--ink); pointer-events: none; }
 .drop-overlay strong { font-size: 24px; font-weight: 900; letter-spacing: -.03em; color: var(--t); }
@@ -282,6 +284,10 @@ body:not([data-mode="list"]) :is(.find, #btn-fav-filter, .songs), body:not([data
   .play { width: 52px; height: 52px; }
   .tabs { margin-top: 4px; }
   .mode-tab { height: 44px; }
+}
+@media (max-width: 1700px) { /* 새 버전 단추가 나온 동안에는 단추를 위로 올려 제목이 한 줄을 다 쓰게 한다 */
+  .top:has(.fresh:not(.hidden)) { grid-template-columns: minmax(0, 1fr); }
+  .top:has(.fresh:not(.hidden)) .top-acts { order: -1; justify-content: flex-end; }
 }
 @media (max-width: 1000px) {
   html, body { height: auto; }

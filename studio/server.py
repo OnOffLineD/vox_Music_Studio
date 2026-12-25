@@ -28,6 +28,7 @@ import flash_setup
 import keep
 import log
 import stems
+import update
 import words
 from flash import Cancelled, Flash, FlashError, guard
 from log import LOG
@@ -251,6 +252,26 @@ class TrackUpdateRequest(BaseModel):
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"ok": True, "service": "AI Music Studio", "engine": "ACE Music V1 Flash"}
+
+
+@app.get("/api/update")
+def update_look() -> Dict[str, Any]:
+    """GitHub에 새 버전이 있는지"""
+    return update.look()
+
+
+@app.post("/api/update")
+def update_apply() -> Dict[str, Any]:
+    """새 버전을 받는다. 다시 켜면 적용된다"""
+    with jobs_lock:
+        if any(j["status"] in ("queued", "running") for j in jobs.values()):
+            raise HTTPException(status_code=409, detail="하고 있는 작업이 끝난 뒤에 받아 주세요.")
+    try:
+        got = update.apply()
+    except update.UpdateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    LOG.info("새 버전을 받음")
+    return got
 
 
 @app.get("/api/flash/status")
