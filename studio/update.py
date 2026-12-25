@@ -220,9 +220,15 @@ def apply() -> Dict[str, Any]:
             _swap(new, keep)
             for old in sorted((d for d in (ROOT / KEEP).iterdir() if re.fullmatch(r"\d{8}_\d{6}", d.name)), reverse=True)[5:]:
                 shutil.rmtree(old, ignore_errors=True)
+            if not any((ROOT / KEEP).iterdir()):           # 새로 생긴 파일뿐이라 남길 것이 없었다
+                (ROOT / KEEP).rmdir()
         _seen.clear()
-        _seen.update(at=time.time(), new=False, restart=bool(s["count"] or s["exe"]), packages=packages())
-        return look()
+        _seen.update(at=time.time(), new=False, restart=bool(s["count"] or s["exe"]), packages=packages(), kept=keep.is_dir())
+        return _shown()
+
+
+def _shown() -> Dict[str, Any]:
+    return {k: v for k, v in _seen.items() if k != "at"}
 
 
 def look() -> Dict[str, Any]:
@@ -235,7 +241,7 @@ def look() -> Dict[str, Any]:
             _seen.update(at=time.time(), new=bool(s["count"] or s["exe"]), titles=s["titles"][:12], count=s["count"], git=s["git"], exe=bool(s["exe"]), stuck=s["stuck"], why="")
         except UpdateError as e:
             _seen.update(at=time.time() - REST + 300, new=False, why=str(e))   # 5분 뒤에 다시 묻는다
-    return {k: v for k, v in _seen.items() if k != "at"}
+    return _shown()
 
 
 def told(s: Dict[str, Any]) -> List[str]:
@@ -271,8 +277,8 @@ def main() -> int:
             if "--yes" not in sys.argv and input("\n받을까요? 곡과 작업은 그대로 둡니다. (y 입력 후 Enter) ").strip().lower() not in ("y", "yes", "ㅛ"):
                 print("받지 않았습니다.")
                 return 0
-            apply()
-            print("\n받았습니다. 이제 스튜디오를 켜면 됩니다." + (f"\n바꾸기 전 파일은 '{KEEP}' 폴더에 있습니다." if s["exe"] or not s["git"] else ""))
+            kept = apply()["kept"]
+            print("\n받았습니다. 이제 스튜디오를 켜면 됩니다." + (f"\n바꾸기 전 파일은 '{KEEP}' 폴더에 있습니다." if kept else ""))
     except EOFError:
         return 0
     except UpdateError as e:

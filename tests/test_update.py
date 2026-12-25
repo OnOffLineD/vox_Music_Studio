@@ -105,7 +105,8 @@ class Copied(Box):
     def test_takes_what_changed(self):
         s = U.look()
         self.assertEqual((s["new"], s["count"], s["titles"], s["exe"]), (True, 4, ["새 기능"], True))
-        self.assertTrue(U.apply()["restart"])
+        s = U.apply()
+        self.assertTrue(s["restart"] and s["kept"])
         now = self.all()
         self.assertEqual((now["studio/server.py"], now["studio/web/a.js"], now[U.EXE]), (b"new\n", b"js\n", b"MZ new"))
         self.assertEqual(now["find.bat"], b"@echo off\r\nrem x\r\n")   # cmd가 읽을 수 있는 줄바꿈
@@ -114,6 +115,13 @@ class Copied(Box):
         self.assertEqual(kept, {"studio/server.py": b"old\n", U.EXE: b"MZ old"})
         s = U.check()
         self.assertEqual((s["count"], s["exe"]), (0, None))
+
+    def test_nothing_to_keep_leaves_no_folder(self):
+        (self.d / U.EXE).unlink()
+        GitHub.files = {"same.txt": b"a\nb\n", "requirements.txt": b""}
+        self.assertFalse(U.apply()["kept"])
+        self.assertEqual((self.d / U.EXE).read_bytes(), b"MZ new")
+        self.assertFalse((self.d / U.KEEP).exists())
 
     def test_damaged_download_changes_nothing(self):
         before = self.all()

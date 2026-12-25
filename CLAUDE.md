@@ -35,6 +35,8 @@
 - `requirements.txt`가 바뀌면 켜진 채로는 바꿀 수 없어 `update_studio.bat`이 닫힌 뒤에 `setup_pc.bat`을 부른다(`packages`).
 - `.bat`은 `.gitattributes`로 늘 CRLF다. LF면 cmd가 잘못 읽는다.
 - 시험용 서버는 `STUDIO_NO_UPDATE=1`도 주면 GitHub에 묻지 않는다. `tests/test_update.py`는 가짜 GitHub와 임시 저장소를 쓴다.
+- 이 저장소는 2026-12-25에 새로 만들었다. 예전 기록의 커밋에 개인 메일이 있었고, 덮어써도 GitHub의 활동 기록에 예전 커밋 번호가 남아 메일을 볼 수 있었기 때문이다. 예전 저장소는 비공개 `vox_Music_Studio_old`로 남아 있고 공개하지 않는다.
+- 진짜 GitHub로 확인했다(2026-12-25, 로그인 없이): ZIP으로 받은 폴더, 업데이트 기능이 없던 옛 버전에 ZIP을 덮어쓴 폴더, 복제한 폴더에서 앱을 받았고 곡과 단어장은 그대로였다.
 
 ## 스템 분리와 미리 듣기 (2026-12-23)
 
