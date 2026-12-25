@@ -32,6 +32,15 @@ def temp(name):
     return d
 
 
+def long_score(bars=48, bpm=120, key="G", chords=("C", "D", "Em7", "Bm7")):
+    """Flash가 쓴 것과 같은 꼴의 악보. 첫 마디는 쉬고 둘째 마디부터 선율이 나온다"""
+    out = [f'X:1\nT:\nM:4/4\nL:1/16\nQ:1/4={bpm}\nV: Vocal clef=treble name="Vocal Melody" snm="Vocal"\nV: Ins clef=treble name="Ins Melody" snm="Inst."\nK:{key}']
+    for b in range(0, bars, 4):
+        out += {0: ["% intro"], bars // 2: ["% chorus"], bars - 4: ["% outro"]}.get(b, [])
+        out += ["V: Vocal", "".join(f'"{c}"z16|' for c in chords), "V: Ins", ("Z1|" if not b else "g4a4b4d'4|") + "g2f2g4d'4g4|b4a4g4f4|a8-a8-|"]
+    return "\n".join(out) + "\n"
+
+
 def song(i, folder):
     """i번 합성곡. 빠르기, 조, 화음 진행, 전주 길이, 드럼이 번호마다 다르고 정답을 함께 돌려준다"""
     r = np.random.default_rng(1000 + i)

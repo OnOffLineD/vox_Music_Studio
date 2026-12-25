@@ -13,7 +13,7 @@ from multiprocessing import Pool
 import numpy as np
 import soundfile as sf
 
-from common import LYRICS, score_of, song, temp, tools, varied
+from common import LYRICS, long_score, score_of, song, temp, tools, varied
 
 SONGS, VARIED = 40, 30
 FLOOR = {"빠르기": 38, "첫 박": 40, "화음": 0.95, "구간을 찾은 비율": 0.99, "배치가 모두 맞은 곡": 35, "맞은 묶음": 140,
@@ -157,6 +157,33 @@ class Measured(unittest.TestCase):
             with self.subTest(song=r["i"]):
                 self.assertEqual(*r["노래"])
                 self.assertEqual(r["너무 짧은 음"], [])
+
+
+class Short(unittest.TestCase):
+    """Flash는 짧은 길이를 부탁해도 긴 악보를 쓴다. 앞을 남기고 으뜸화음으로 끝낸다"""
+    def test_fits_any_length(self):
+        S = tools().score
+        for key, home in (("G", 7), ("Em", 4), ("Bbm", 10), ("F#", 6)):
+            for bpm in (70, 97, 120, 160):
+                t = long_score(bpm=bpm, key=key)
+                for sec in (5, 7.3, 15, 30, 60):
+                    with self.subTest(key=key, bpm=bpm, sec=sec):
+                        r = S.shorten(t, sec)
+                        s, bar = S.read(r["abc"]), 240 / bpm
+                        self.assertGreaterEqual(s["length"] / S.TPQ * 60 / bpm, sec - bar / 4)
+                        self.assertLess(s["length"] / S.TPQ * 60 / bpm, sec + bar)
+                        end = r["bars"] * s["bar"]
+                        self.assertEqual((s["ins"][-1][:2], s["ins"][-1][2] % 12), ([end, s["length"]], home))
+                        self.assertEqual((s["chords"][0][0], S.chord(s["chords"][-1][1])), (0, (home, key.endswith("m"))))
+                        self.assertGreater(sec - end / S.TPQ * 60 / bpm, 0.8)        # 끝 화음이 울릴 시간
+
+    def test_leaves_what_it_cannot_shorten(self):
+        S = tools().score
+        t = long_score(bpm=60)
+        self.assertEqual(S.shorten(t, 190), dict(abc=t, bars=0, was=192.0))          # 이미 맞는 길이
+        self.assertEqual(S.shorten(t, 3)["bars"], 0)                                 # 한 마디가 4초
+        odd = t.replace("% chorus", "M:3/4\n% chorus")
+        self.assertEqual(S.shorten(odd, 30), dict(abc=odd, bars=0, was=S.shorten(odd, 30)["was"]))
 
 
 class Score(unittest.TestCase):
